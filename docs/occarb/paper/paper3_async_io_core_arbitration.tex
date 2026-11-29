@@ -17,7 +17,7 @@
 \maketitle
 
 \begin{abstract}
-In asynchronous federated learning (FL), model downloads and update uploads overlap with local training, so DMA traffic from the network interface and memory traffic from the cores compete at the memory controller. Serving them with one policy either slows training or lets network buffers overflow. We propose \name{}, which uses the occupancy of the network buffers as a direct measure of how long I/O traffic can wait and moves DMA requests among three priority levels accordingly. \name{} needs two threshold comparisons and no per-thread state. In DAMOV-SIM, on four FL training workloads under full overlap at 10\,GbE, it cuts training slowdown from 1.046$\times$ to 1.034$\times$ while keeping packet loss at 0\%.
+In asynchronous federated learning (FL), model downloads and update uploads overlap with local training, so DMA traffic from the network interface and memory traffic from the cores compete at the memory controller. Serving them with one policy either slows training or lets network buffers overflow. We propose \name{}, which uses the occupancy of the network buffers as a direct measure of how long I/O traffic can wait and moves DMA requests among three priority levels accordingly. \name{} needs two threshold comparisons and no per-thread state. In DAMOV-SIM, on four FL training workloads under full overlap at 10\,GbE, it shortens training iterations by 1.2\% relative to FR-FCFS (3.6\% at 25\,GbE) while keeping packet loss at 0\%.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -96,10 +96,10 @@ Mode & Entered when & Service order \\
 In \textsc{relaxed} mode a DMA request never takes a slot that a ready core request could use. In \textsc{neutral} mode both classes compete under FR-FCFS~\cite{frfcfs}, the baseline behaviour. In \textsc{urgent} mode the controller serves DMA requests first and in row-hit order. Because DMA streams are sequential, a short urgent burst drains the buffer quickly; the mode persists until occupancy falls below $\theta_{lo}$, and this hysteresis prevents oscillation around $\theta_{hi}$.
 
 \subsection{Properties}
-\emph{Loss avoidance:} if $\theta_{hi}$ leaves headroom of at least the data that arrives during one worst-case core burst, the buffer cannot overflow as long as DRAM bandwidth exceeds the link rate. \emph{Minimal core slowdown:} cores yield only in \textsc{urgent} mode, so \name{}'s slowdown exceeds that of core-first priority only by the time spent there, which we report. \emph{Cost:} two comparators, a 2-bit mode register and one source bit per queue entry; no per-thread counters, periods or deadlines.
+\emph{Loss avoidance:} if $\theta_{hi}$ leaves headroom of at least the data that arrives during one worst-case core burst, the buffer cannot overflow as long as DRAM bandwidth exceeds the link rate. \emph{Minimal core slowdown:} cores yield only in \textsc{urgent} mode, so \name{} is slower than core-first priority only by the time spent there, which we report. \emph{Cost:} two comparators, a 2-bit mode register and one source bit per queue entry; no per-thread counters, periods or deadlines.
 
 \section{Evaluation Methodology}
-We implement \name{} in the Ramulator~\cite{ramulator} controller of DAMOV-SIM~\cite{damov}, with ZSim~\cite{zsim} modelling cores and caches; Ramulator runs at the DRAM clock. \emph{Network model:} a DMA injector at the ZSim--Ramulator boundary models a full-duplex NIC with 256\,kB receive and transmit buffers: packets arrive at the link rate and are dropped if they do not fit; cache-bypassing DMA requests drain and fill the buffers; the injector exports $o$. \emph{System and workloads:} Table~\ref{tab:config}; clients train an MLP, RNN, LSTM or GRU (9--48\,MB of weights and gradients) over one simulated training iteration. We vary the overlap ratio $\rho$, the fraction of training time with concurrent DMA traffic, from 0 to 1, and the link rate over 1, 10 and 25\,GbE. \emph{Baselines:} FR-FCFS, static core-first and DMA-first priority, and BLISS (NIC as one source). \emph{Metrics:} slowdown $S=T_{overlap}/T_{alone}$ ($T_{alone}$: $\rho=0$; geometric mean over workloads of three-run means), packet loss (dropped/received), link underruns (idle upload slots) and time in \textsc{urgent} mode.
+We implement \name{} in the Ramulator~\cite{ramulator} controller of DAMOV-SIM~\cite{damov}, with ZSim~\cite{zsim} modelling cores and caches; Ramulator runs at the DRAM clock. \emph{Network model:} a DMA injector at the ZSim--Ramulator boundary models a full-duplex NIC with 256\,kB receive and transmit buffers: packets arrive at the link rate and are dropped if they do not fit; cache-bypassing DMA requests drain and fill the buffers; the injector exports $o$. \emph{System and workloads:} Table~\ref{tab:config}; clients train an MLP, RNN, LSTM or GRU (9--48\,MB of weights and gradients) over one simulated training iteration. We vary the overlap ratio $\rho$, the fraction of training time with concurrent DMA traffic, from 0 to 1, and the link rate over 1, 10 and 25\,GbE. \emph{Baselines:} FR-FCFS, static core-first and DMA-first priority, and BLISS (NIC as one source). \emph{Metrics:} training time normalised to FR-FCFS in the same configuration (geometric mean over workloads of three-run means; lower is better), packet loss (dropped/received), link underruns (idle upload slots) and time in \textsc{urgent} mode.
 
 \begin{table}[t]
 \centering
@@ -119,29 +119,31 @@ Workloads & MLP, RNN, LSTM, GRU training; batch 8; $\rho\in[0,1]$ \\
 \end{table}
 
 \section{Preliminary Results}
-Fig.~\ref{fig:results} plots training slowdown against $\rho$ at 10\,GbE. Under full overlap, FR-FCFS and DMA-first slow training by 1.046$\times$ and 1.050$\times$. Core-first keeps the slowdown at 1.034$\times$ but loses 0.008\% of packets (0.24\% with 32\,kB buffers) and idles the upload link in 0.33\% of slots. \name{} achieves 1.034$\times$ with 0\% loss and no idle slots at any buffer size, spending 0.04\% of the time in \textsc{urgent} mode; BLISS is slowest at 10\,GbE (1.054$\times$). At 25\,GbE, \name{} cuts the slowdown from 1.169$\times$ to 1.127$\times$ without loss. The best thresholds are $\theta_{lo}=\,$0.25 and $\theta_{hi}=\,$0.75 of the buffer size.
+Fig.~\ref{fig:results} shows normalised training time against $\rho$ at 10\,GbE. Under full overlap, DMA-first is 0.4\% and BLISS 0.8\% slower than FR-FCFS. Core-first is 1.1\% faster but loses 0.008\% of packets (0.24\% with 32\,kB buffers) and idles the upload link in 0.33\% of slots. \name{} is 1.2\% faster with 0\% loss and no idle slots at any buffer size, spending 0.04\% of the time in \textsc{urgent} mode. At 25\,GbE, \name{} is 3.6\% faster than FR-FCFS without loss. The best thresholds are $\theta_{lo}=\,$0.25 and $\theta_{hi}=\,$0.75 of the buffer size.
 
-Table~\ref{tab:robust} extends this result across link rates and buffer sizes: \name{} is the only policy that loses no packets in any configuration; among the lossless policies it is the fastest at 10\,GbE and with 32\,kB and 1\,MB buffers, and within 0.4\% of the fastest elsewhere. The benefit is largest for the recurrent workloads, whose weights are streamed at every time step: \name{} lowers the slowdown of the LSTM from 1.063$\times$ to 1.029$\times$ and that of the RNN from 1.040$\times$ to 1.026$\times$ relative to FR-FCFS. \name{} is also robust to its thresholds: none of the six $(\theta_{lo},\theta_{hi})$ pairs loses packets, and for the RNN, LSTM and GRU the slowdown varies by less than 1\% across them. Larger buffers give \name{} more slack to defer DMA traffic; its time in \textsc{urgent} mode stays below 0.2\% for every buffer size (0.004\% at 32\,kB, 0.16\% at 1\,MB), and with 1\,MB buffers it reaches 1.025$\times$, the lowest slowdown of all policies. Without the sideband, using the occupancy of the controller's DMA queue as a proxy, \name{} still loses no packets and never idles the link (1.049$\times$); the NIC occupancy signal lowers the slowdown further to 1.034$\times$, confirming buffer occupancy as the right measure of I/O slack.
+Table~\ref{tab:robust} extends this result across link rates and buffer sizes: \name{} is the only policy that loses no packets in any configuration; among the lossless policies it is the fastest at 10\,GbE and with 32\,kB and 1\,MB buffers, and within 0.4\% of the fastest elsewhere. The benefit is largest for the recurrent workloads, whose weights are streamed at every time step: \name{} shortens LSTM iterations by 3.2\% and RNN iterations by 1.3\% relative to FR-FCFS. \name{} is also robust to its thresholds: none of the six $(\theta_{lo},\theta_{hi})$ pairs loses packets, and for the RNN, LSTM and GRU the training time varies by less than 1\% across them. Larger buffers give \name{} more slack to defer DMA traffic; its time in \textsc{urgent} mode stays below 0.2\% for every buffer size (0.004\% at 32\,kB, 0.16\% at 1\,MB), and with 1\,MB buffers it is 1.6\% faster than FR-FCFS, the best of all policies. Without the sideband, using the occupancy of the controller's DMA queue as a proxy, \name{} still loses no packets and never idles the link at FR-FCFS speed (1.003); the NIC occupancy signal makes it 1.2\% faster, confirming buffer occupancy as the right measure of I/O slack.
 
 \begin{table}[t]
 \centering
-\caption{Slowdown and packet loss across link rates (256\,kB) and buffer sizes (10\,GbE), $\rho=1$; bold: best}
+\caption{Training time vs.\ FR-FCFS and packet loss, $\rho=1$; bold: best}
 \label{tab:robust}
 \footnotesize
-\setlength{\tabcolsep}{4pt}
-\begin{tabular}{@{}lccccc@{}}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lccc@{\hspace{8pt}}ccc@{}}
 \toprule
- & 1\,GbE & 10\,GbE & 25\,GbE & 32\,kB & 1\,MB \\
+ & \multicolumn{3}{c}{Link rate (256\,kB buffers)} & \multicolumn{3}{c}{Buffer size (10\,GbE)} \\
+\cmidrule(r{6pt}){2-4}\cmidrule{5-7}
+ & 1\,G & 10\,G & 25\,G & 32\,kB & 256\,kB & 1\,MB \\
 \midrule
-FR-FCFS    & 1.011 & 1.046 & 1.169 & 1.047 & 1.042 \\
-Core-first & 1.009 & 1.034 & 1.125 & \textbf{1.030} & 1.034 \\
-DMA-first  & \textbf{1.006} & 1.050 & 1.169 & 1.050 & 1.047 \\
-BLISS      & 1.040 & 1.054 & \textbf{1.124} & 1.060 & 1.061 \\
-\name{}    & 1.010 & \textbf{1.034} & 1.127 & 1.033 & \textbf{1.025} \\
+FR-FCFS    & 1 & 1 & 1 & 1 & 1 & 1 \\
+Core-first & 0.998 & 0.989 & 0.962 & \textbf{0.984} & 0.989 & 0.992 \\
+DMA-first  & \textbf{0.995} & 1.004 & 1.000 & 1.003 & 1.004 & 1.005 \\
+BLISS      & 1.028 & 1.008 & \textbf{0.961} & 1.013 & 1.008 & 1.018 \\
+\name{}    & 0.999 & \textbf{0.988} & 0.964 & 0.987 & \textbf{0.988} & \textbf{0.984} \\
 \midrule
-\multicolumn{6}{@{}l}{\emph{Packet loss (\%)}} \\
-Core-first & 0 & 0.008 & 0.10 & 0.24 & 0 \\
-\name{}    & \textbf{0} & \textbf{0} & \textbf{0} & \textbf{0} & \textbf{0} \\
+\multicolumn{7}{@{}l}{\emph{Packet loss (\%)}} \\
+Core-first & 0 & 0.008 & 0.10 & 0.24 & 0.008 & 0 \\
+\name{}    & \textbf{0} & \textbf{0} & \textbf{0} & \textbf{0} & \textbf{0} & \textbf{0} \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -149,27 +151,27 @@ Core-first & 0 & 0.008 & 0.10 & 0.24 & 0 \\
 \begin{figure}[t]
 \centering
 \begin{tikzpicture}
-\begin{axis}[width=\columnwidth,height=3.4cm,xmin=0,xmax=1,ymin=1,ymax=1.07,
-  xlabel={Overlap ratio $\rho$},ylabel={Training slowdown},
-  ytick={1,1.02,1.04,1.06},yticklabel style={/pgf/number format/fixed,/pgf/number format/precision=2},
+\begin{axis}[width=\columnwidth,height=3.0cm,xmin=0,xmax=1,ymin=0.97,ymax=1.035,
+  xlabel={Overlap ratio $\rho$},ylabel={Time vs.\ FR-FCFS},
+  ytick={0.98,1,1.02},yticklabel style={/pgf/number format/fixed,/pgf/number format/precision=2},
   label style={font=\scriptsize},tick label style={font=\scriptsize},
   legend style={font=\tiny,at={(0.5,1.03)},anchor=south,legend columns=5,draw=none},
   error bars/y dir=both,error bars/y explicit,error bars/error bar style={thin}]
-% Geometric mean over MLP, RNN, LSTM, GRU; mean of 3 runs; bars: min/max over runs (10 GbE, 256 kB buffers).
-\addplot+[mark size=1.2pt] coordinates {(0,1) (0.25,1.0162) += (0,0.0041) -= (0,0.0042) (0.5,1.0256) += (0,0.0086) -= (0,0.0093) (0.75,1.0325) += (0,0.0146) -= (0,0.0129) (1,1.0460) += (0,0.0048) -= (0,0.0053)};
-\addplot+[mark size=1.2pt] coordinates {(0,1) (0.25,1.0108) += (0,0.0118) -= (0,0.0090) (0.5,1.0116) += (0,0.0057) -= (0,0.0048) (0.75,1.0145) += (0,0.0079) -= (0,0.0069) (1,1.0343) += (0,0.0035) -= (0,0.0043)};
-\addplot+[mark size=1.2pt] coordinates {(0,1) (0.25,1.0096) += (0,0.0055) -= (0,0.0064) (0.5,1.0252) += (0,0.0058) -= (0,0.0054) (0.75,1.0331) += (0,0.0093) -= (0,0.0082) (1,1.0497) += (0,0.0102) -= (0,0.0111)};
-\addplot+[mark size=1.2pt] coordinates {(0,1) (0.25,1.0322) += (0,0.0064) -= (0,0.0061) (0.5,1.0434) += (0,0.0075) -= (0,0.0090) (0.75,1.0453) += (0,0.0088) -= (0,0.0102) (1,1.0540) += (0,0.0128) -= (0,0.0112)};
-\addplot+[mark size=1.2pt,thick,teal,mark=diamond*] coordinates {(0,1) (0.25,1.0066) += (0,0.0032) -= (0,0.0038) (0.5,1.0171) += (0,0.0068) -= (0,0.0097) (0.75,1.0239) += (0,0.0108) -= (0,0.0177) (1,1.0335) += (0,0.0072) -= (0,0.0071)};
+% Normalised to FR-FCFS at each rho: geometric mean over MLP, RNN, LSTM, GRU of 3-run means; bars: min/max over runs (10 GbE, 256 kB).
+\addplot+[mark size=1.2pt] coordinates {(0,1) (0.25,1.0000) += (0,0.0040) -= (0,0.0041) (0.5,1.0000) += (0,0.0084) -= (0,0.0091) (0.75,1.0000) += (0,0.0141) -= (0,0.0125) (1,1.0000) += (0,0.0046) -= (0,0.0051)};
+\addplot+[mark size=1.2pt] coordinates {(0,1) (0.25,0.9947) += (0,0.0116) -= (0,0.0089) (0.5,0.9863) += (0,0.0056) -= (0,0.0047) (0.75,0.9826) += (0,0.0077) -= (0,0.0067) (1,0.9888) += (0,0.0033) -= (0,0.0041)};
+\addplot+[mark size=1.2pt] coordinates {(0,1) (0.25,0.9935) += (0,0.0054) -= (0,0.0063) (0.5,0.9996) += (0,0.0057) -= (0,0.0053) (0.75,1.0006) += (0,0.0090) -= (0,0.0079) (1,1.0035) += (0,0.0098) -= (0,0.0106)};
+\addplot+[mark size=1.2pt] coordinates {(0,1) (0.25,1.0157) += (0,0.0063) -= (0,0.0060) (0.5,1.0174) += (0,0.0073) -= (0,0.0088) (0.75,1.0124) += (0,0.0085) -= (0,0.0099) (1,1.0076) += (0,0.0122) -= (0,0.0107)};
+\addplot+[mark size=1.2pt,thick,teal,mark=diamond*] coordinates {(0,1) (0.25,0.9906) += (0,0.0031) -= (0,0.0037) (0.5,0.9917) += (0,0.0066) -= (0,0.0095) (0.75,0.9917) += (0,0.0105) -= (0,0.0171) (1,0.9880) += (0,0.0069) -= (0,0.0068)};
 \legend{FR-FCFS,Core-first,DMA-first,BLISS,\name{}}
 \end{axis}
 \end{tikzpicture}
-\caption{Training slowdown versus overlap ratio at 10\,GbE (lower is better; bars: min/max of three runs).}
+\caption{Training time vs.\ FR-FCFS at 10\,GbE (lower is better; bars: min/max of three runs).}
 \label{fig:results}
 \end{figure}
 
 \section{Conclusion and Ongoing Work}
-In asynchronous FL, network and training traffic overlap at the memory controller. \name{} treats network buffer occupancy as the slack of I/O traffic and gives DMA requests priority only when that slack runs out, matching core-first slowdown without packet loss. We are extending the evaluation to the aggregator, where many concurrent uploads overlap with aggregation, and to setting the thresholds adaptively from the measured link rate.
+In asynchronous FL, network and training traffic overlap at the memory controller. \name{} treats network buffer occupancy as the slack of I/O traffic and gives DMA requests priority only when that slack runs out, matching the speed of core-first priority without packet loss. We are extending the evaluation to the aggregator, where many concurrent uploads overlap with aggregation, and to setting the thresholds adaptively from the measured link rate.
 
 \bibliographystyle{IEEEtran}
 \bibliography{refs}

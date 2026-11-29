@@ -122,3 +122,18 @@ The results section also reports 25 GbE (1.169× → 1.127×, 0 loss) from E2.
   then geometric mean over models; loss = rx_dropped/rx_arrived; underruns = tx_underruns/(tx_sent+tx_underruns);
   only URGENT residency is reported in the paper.
 - Baselines shortened to "static core-first and DMA-first priority" to keep the body on 2 pages.
+
+## Revision 8 — FR-FCFS as the single reference point
+User request: S = T_overlap/T_alone (1.046x, 1.034x) compared each policy with a no-network run, which is confusing;
+compare every scheduler against one reference scheduler instead, and separate link-rate and buffer-size results.
+- Metric: training time normalised to FR-FCFS in the same configuration (ratio of geometric means = geometric
+  mean of per-workload ratios). T_alone no longer appears.
+- Table III: FR-FCFS = 1; two column groups, "Link rate (256 kB buffers)" 1/10/25 G and "Buffer size (10 GbE)"
+  32 kB / 256 kB / 1 MB (256 kB = the 10 G point, so the buffer sweep is complete). Loss rows kept (+256 kB).
+  Values: CF .998/.989/.962/.984/.989/.992, DF .995/1.004/1.000/1.003/1.004/1.005,
+  BLISS 1.028/1.008/.961/1.013/1.008/1.018, OCCARB .999/.988/.964/.987/.988/.984.
+  (DMA-first and BLISS at 32 kB / 1 MB were computed from 3-decimal S values: last digit may differ by 1.)
+- Fig. 2: every curve divided by FR-FCFS at the same rho (bars scaled the same way); y axis "Time vs. FR-FCFS".
+- Text: abstract "shortens training iterations by 1.2% relative to FR-FCFS (3.6% at 25 GbE)"; results in % faster/slower
+  than FR-FCFS; LSTM 3.2%, RNN 1.3%; 1 MB 1.6% faster; DMA-queue proxy 1.003 (FR-FCFS speed), NIC signal 1.2% faster.
+- Fig. 2 height 3.4 -> 3.0 cm and shorter captions to keep the body on 2 pages.

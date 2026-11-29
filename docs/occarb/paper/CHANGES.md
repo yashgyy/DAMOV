@@ -155,3 +155,10 @@ compare every scheduler against one reference scheduler instead, and separate li
   and are slightly larger (mark size 1.2pt -> 1.5pt).
 - "fastest at 10 GbE and with 32 kB and 1 MB buffers, and within 0.4% of the fastest elsewhere" ->
   "fastest at 10 GbE for every buffer size, and within 0.4% of the fastest at 1 and 25 GbE" (user edited locally too).
+
+## Revision 11 — Fig. 2 restyled for legibility
+- Lines 0.5pt (OCCARB 0.9pt); filled markers with a black outline, one shape per policy:
+  FR-FCFS circle (blue), Core-first square (red), DMA-first triangle (brown), BLISS pentagon (grey), OCCARB diamond (teal).
+- Error bars thinner (0.3pt, 75% opacity) with small caps; light horizontal grid lines.
+- Points dodged horizontally (-0.016 .. +0.016 in rho) so overlapping points and bars stay visible;
+  caption says "points offset slightly for clarity". x ticks at 0, 0.25, 0.5, 0.75, 1.

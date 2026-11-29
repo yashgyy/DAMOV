@@ -151,23 +151,27 @@ Core-first & 0 & 0.008 & 0.10 & 0.24 & 0.008 & 0 \\
 \begin{figure}[t]
 \centering
 \begin{tikzpicture}
-\begin{axis}[width=\columnwidth,height=3.0cm,xmin=0,xmax=1,ymin=0.97,ymax=1.035,
-  xlabel={Overlap ratio $\rho$},ylabel={Time vs.\ FR-FCFS},
+\begin{axis}[width=\columnwidth,height=3.0cm,xmin=-0.04,xmax=1.04,ymin=0.97,ymax=1.035,
+  xlabel={Overlap ratio $\rho$},ylabel={Time vs.\ FR-FCFS},xtick={0,0.25,0.5,0.75,1},
   ytick={0.98,1,1.02},yticklabel style={/pgf/number format/fixed,/pgf/number format/precision=2},
+  ymajorgrids,grid style={gray!20,line width=0.3pt},
   label style={font=\scriptsize},tick label style={font=\scriptsize},
   legend style={font=\tiny,at={(0.5,1.03)},anchor=south,legend columns=5,draw=none},
-  error bars/y dir=both,error bars/y explicit,error bars/error bar style={thin},
-  every mark/.append style={draw=black,line width=0.4pt}]
+  every axis plot/.append style={line width=0.5pt},
+  every mark/.append style={draw=black,line width=0.35pt},
+  error bars/y dir=both,error bars/y explicit,
+  error bars/error bar style={line width=0.3pt,opacity=0.75},
+  error bars/error mark options={rotate=90,mark size=1.2pt,line width=0.3pt}]
 % Normalised to FR-FCFS at each rho: geometric mean over MLP, RNN, LSTM, GRU of 3-run means; bars: min/max over runs (10 GbE, 256 kB).
-\addplot+[mark size=1.5pt] coordinates {(0,1) (0.25,1.0000) += (0,0.0040) -= (0,0.0041) (0.5,1.0000) += (0,0.0084) -= (0,0.0091) (0.75,1.0000) += (0,0.0141) -= (0,0.0125) (1,1.0000) += (0,0.0046) -= (0,0.0051)};
-\addplot+[mark size=1.5pt] coordinates {(0,1) (0.25,0.9947) += (0,0.0116) -= (0,0.0089) (0.5,0.9863) += (0,0.0056) -= (0,0.0047) (0.75,0.9826) += (0,0.0077) -= (0,0.0067) (1,0.9888) += (0,0.0033) -= (0,0.0041)};
-\addplot+[mark size=1.5pt] coordinates {(0,1) (0.25,0.9935) += (0,0.0054) -= (0,0.0063) (0.5,0.9996) += (0,0.0057) -= (0,0.0053) (0.75,1.0006) += (0,0.0090) -= (0,0.0079) (1,1.0035) += (0,0.0098) -= (0,0.0106)};
-\addplot+[mark size=1.5pt] coordinates {(0,1) (0.25,1.0157) += (0,0.0063) -= (0,0.0060) (0.5,1.0174) += (0,0.0073) -= (0,0.0088) (0.75,1.0124) += (0,0.0085) -= (0,0.0099) (1,1.0076) += (0,0.0122) -= (0,0.0107)};
-\addplot+[mark size=1.5pt,thick,teal,mark=diamond*] coordinates {(0,1) (0.25,0.9906) += (0,0.0031) -= (0,0.0037) (0.5,0.9917) += (0,0.0066) -= (0,0.0095) (0.75,0.9917) += (0,0.0105) -= (0,0.0171) (1,0.9880) += (0,0.0069) -= (0,0.0068)};
+\addplot[blue!80!black,mark=*,mark size=1.5pt,x filter/.expression={x-0.016}] coordinates {(0,1) (0.25,1.0000) += (0,0.0040) -= (0,0.0041) (0.5,1.0000) += (0,0.0084) -= (0,0.0091) (0.75,1.0000) += (0,0.0141) -= (0,0.0125) (1,1.0000) += (0,0.0046) -= (0,0.0051)};
+\addplot[red!85!black,mark=square*,mark size=1.3pt,x filter/.expression={x-0.008}] coordinates {(0,1) (0.25,0.9947) += (0,0.0116) -= (0,0.0089) (0.5,0.9863) += (0,0.0056) -= (0,0.0047) (0.75,0.9826) += (0,0.0077) -= (0,0.0067) (1,0.9888) += (0,0.0033) -= (0,0.0041)};
+\addplot[brown!90!black,mark=triangle*,mark size=1.8pt] coordinates {(0,1) (0.25,0.9935) += (0,0.0054) -= (0,0.0063) (0.5,0.9996) += (0,0.0057) -= (0,0.0053) (0.75,1.0006) += (0,0.0090) -= (0,0.0079) (1,1.0035) += (0,0.0098) -= (0,0.0106)};
+\addplot[gray!60!black,mark=pentagon*,mark size=1.6pt,x filter/.expression={x+0.008}] coordinates {(0,1) (0.25,1.0157) += (0,0.0063) -= (0,0.0060) (0.5,1.0174) += (0,0.0073) -= (0,0.0088) (0.75,1.0124) += (0,0.0085) -= (0,0.0099) (1,1.0076) += (0,0.0122) -= (0,0.0107)};
+\addplot[teal,mark=diamond*,mark size=2.1pt,line width=0.9pt,x filter/.expression={x+0.016}] coordinates {(0,1) (0.25,0.9906) += (0,0.0031) -= (0,0.0037) (0.5,0.9917) += (0,0.0066) -= (0,0.0095) (0.75,0.9917) += (0,0.0105) -= (0,0.0171) (1,0.9880) += (0,0.0069) -= (0,0.0068)};
 \legend{FR-FCFS,Core-first,DMA-first,BLISS,\name{}}
 \end{axis}
 \end{tikzpicture}
-\caption{Training time vs.\ FR-FCFS at 10\,GbE (lower is better; bars: min/max of three runs).}
+\caption{Training time vs.\ FR-FCFS at 10\,GbE (lower is better; bars: min/max of three runs; points offset slightly for clarity).}
 \label{fig:results}
 \end{figure}
 

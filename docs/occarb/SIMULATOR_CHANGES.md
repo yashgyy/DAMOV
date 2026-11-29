@@ -59,7 +59,7 @@ Legend: **[NEW]** new file · **[MOD]** modified existing file · **[DEL]** dele
 | `simulator/occarb/step7/run_check.sh`, `stress.sh` | NEW | 7 | ZSim checks / 4-core stress experiment |
 | `simulator/occarb/lib.sh` | MOD | 7 | `ram_set DIR KEY VALUE` |
 
-Existing simulator source files modified so far: `ramulator/Controller.h` (Steps 2, 6, 7), `ramulator/Request.h` (Step 3),
+Existing simulator source files modified so far: `ramulator/Controller.h` (Steps 2, 6, 7, 8), `ramulator/Request.h` (Step 3),
 `ramulator/Memory.h` (Steps 6, 7), `ramulator/RamulatorWrapper.{h,cc}` (Step 7), `src/ramulator_mem_ctrl.h`,
 `src/ramulator_mem_ctrl.cpp` (Steps 5a, 5b, 7), `src/init.cpp` (Steps 5a, 5b).
 
@@ -434,3 +434,30 @@ specifies separate logical queues.
 - **[MOD] `occarb/step7/run_check.sh`**: REF1; 7g/7i compare within a 2% run-to-run noise band.
 - Reason: runs with several sequential streams sharing DRAM banks (multi-core, or core + DMA) are
   non-repeatable by 1–15% (row-conflict sensitivity). See PROGRESS.md Step 7.
+
+---
+
+## Step 8: BLISS baseline
+
+### Changes (`ramulator/Controller.h`, 7 edits)
+- **E1:** a new block (from `occarb/step8/bliss_block.txt`) after the OCCARB stats line.
+  - Members: `bliss_threshold`, `bliss_clear_cycles`, `bliss_last_src`, `bliss_streak`,
+    `bliss_black` (65 entries: cores 0..63, NIC 64), `bliss_blacklistings`, `bliss_blacklist_stat`.
+  - Methods: `bliss_src()`, `bliss_bl()`, `bliss_config()`, `bliss_tick()`, `bliss_served()`,
+    `bliss_better()`, `bliss_head()`.
+- **E2:** `SrcPolicy` gains `BLISS`.
+- **E3:** constructor parses `src_policy = BLISS` and calls `bliss_config(configs)`, which reads the
+  parameters, names the stat and logs `BLISS: threshold=.. clear_cycles=..`.
+- **E4:** `tick()` calls `bliss_tick()` (periodic clear) under BLISS.
+- **E5:** under BLISS, the core-queue head (not for refresh/otherq) and the DMA-queue head come from
+  `bliss_head()` instead of `scheduler->get_head()`.
+- **E6:** when a request issues its first command, `bliss_served(*req)` updates the streak/blacklist.
+- **E7:** `pick_dma()` gains `case SrcPolicy::BLISS: return bliss_better(dma, core);`.
+
+### Simulator behaviour changed?
+No for any other policy: every BLISS path is guarded by `src_policy == SrcPolicy::BLISS`. Checked by unit test 8e
+and the Step 6/7 unit tests.
+
+### Undo
+- Remove the E1 block and the 6 one-line edits.
+- Run `bash occarb/rebuild.sh`.

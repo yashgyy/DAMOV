@@ -181,7 +181,7 @@ public:
     //   CoreFirst : core request if one can issue; DMA only in slots no core request can use [RELAXED]
     //   DMAFirst  : DMA request if one can issue (row hits first); else core       [URGENT]
     //   OCCARB    : switches between the three above from the I/O buffer occupancy (Step 7)
-    enum class SrcPolicy { FRFCFS, CoreFirst, DMAFirst, OCCARB } src_policy = SrcPolicy::FRFCFS;
+    enum class SrcPolicy { FRFCFS, CoreFirst, DMAFirst, OCCARB, BLISS } src_policy = SrcPolicy::FRFCFS;
     long dma_cmds = 0, core_cmds = 0;  // requests started, per source (for checks)
 
     // OCCARB (paper Sec. II-B, Table I): RELAXED (o < lo) -> CoreFirst, NEUTRAL (lo <= o < hi) -> FRFCFS,
@@ -194,6 +194,48 @@ public:
     bool relaxed_strict = false;       // option: in RELAXED/CoreFirst, no DMA to a bank with any queued core request
     long occ_transitions = 0, occ_mode_cycles[3] = {0, 0, 0}, strict_blocked = 0;
     ScalarStat occ_relaxed_cycles, occ_neutral_cycles, occ_urgent_cycles, occ_transitions_stat;
+
+    // ---- BLISS baseline (Subramanian et al., ICCD 2014), used as src_policy = BLISS ----
+    // A source (core id, or the NIC = 64) served more than bliss_threshold times in a row is blacklisted;
+    // non-blacklisted requests go first, then ready row hits, then ready, then oldest. Cleared every bliss_clear_cycles.
+    int bliss_threshold = 4;
+    long bliss_clear_cycles = 10000;
+    int bliss_last_src = -1, bliss_streak = 0;
+    vector<bool> bliss_black = vector<bool>(65, false);
+    long bliss_blacklistings = 0;
+    ScalarStat bliss_blacklist_stat;
+    int bliss_src(const Request& r) { return r.is_dma ? 64 : min(max(r.coreid, 0), 63); }
+    bool bliss_bl(const Request& r) { return bliss_black[bliss_src(r)]; }
+    void bliss_config(const Config& c)
+    {
+        if (c["bliss_threshold"] != "") bliss_threshold = stoi(c["bliss_threshold"]);
+        if (c["bliss_clear_cycles"] != "") bliss_clear_cycles = stol(c["bliss_clear_cycles"]);
+        bliss_blacklist_stat.name("bliss_blacklistings_" + to_string(channel->id)).desc("BLISS blacklist events").precision(0);
+        if (channel->id == 0) printf("[RAMULATOR] BLISS: threshold=%d clear_cycles=%ld\n", bliss_threshold, bliss_clear_cycles);
+    }
+    void bliss_tick() { if (clk % bliss_clear_cycles == 0) bliss_black.assign(bliss_black.size(), false); }
+    void bliss_served(const Request& r)
+    {
+        int s = bliss_src(r);
+        if (s == bliss_last_src) bliss_streak++; else { bliss_last_src = s; bliss_streak = 1; }
+        if (bliss_streak > bliss_threshold && !bliss_black[s]) { bliss_black[s] = true; bliss_blacklistings++; ++bliss_blacklist_stat; }
+    }
+    bool bliss_better(list<Request>::iterator a, list<Request>::iterator b)  // true if a should go before b
+    {
+        bool ba = bliss_bl(*a), bb = bliss_bl(*b);
+        if (ba != bb) return !ba;
+        bool ra = is_ready(a), rb = is_ready(b);
+        bool ha = ra && is_row_hit(a), hb = rb && is_row_hit(b);
+        if (ha != hb) return ha;
+        if (ra != rb) return ra;
+        return a->arrive < b->arrive;
+    }
+    list<Request>::iterator bliss_head(list<Request>& q)
+    {
+        auto head = q.begin();
+        for (auto it = q.begin(); it != q.end(); ++it) if (it != head && bliss_better(it, head)) head = it;
+        return head;
+    }
 
     deque<Request> pending;  // read requests that are about to receive data from DRAM
     deque<Request> pending_write;  // read requests that are about to receive data from DRAM
@@ -258,6 +300,7 @@ public:
         else if (configs["src_policy"] == "CoreFirst") src_policy = SrcPolicy::CoreFirst;
         else if (configs["src_policy"] == "DMAFirst")  src_policy = SrcPolicy::DMAFirst;
         else if (configs["src_policy"] == "OCCARB")    src_policy = SrcPolicy::OCCARB;
+        else if (configs["src_policy"] == "BLISS")     { src_policy = SrcPolicy::BLISS; bliss_config(configs); }
         else { printf("[RAMULATOR] unknown src_policy '%s'\n", configs["src_policy"].c_str()); assert(false); exit(1); }
         if (channel->id == 0)
             printf("[RAMULATOR] Controller queue depth: readq=%u writeq=%u dmaq=%u, src_policy=%s\n",
@@ -645,6 +688,7 @@ public:
         clk++;
         (*req_queue_length_sum) += readq.size() + writeq.size() + dmaq.size() + pending.size();
         if (src_policy == SrcPolicy::OCCARB) occ_update();  // OCCARB: mode for this cycle
+        if (src_policy == SrcPolicy::BLISS) bliss_tick();   // BLISS: periodic blacklist clear
         (*read_req_queue_length_sum) += readq.size() + pending.size();
         (*write_req_queue_length_sum) += writeq.size();
 
@@ -692,11 +736,11 @@ public:
         if (otherq.size())
             queue = &otherq;  // "other" requests are rare, so we give them precedence over reads/writes
 
-        auto req = scheduler->get_head(queue->q);
+        auto req = (src_policy == SrcPolicy::BLISS && queue != &otherq) ? bliss_head(queue->q) : scheduler->get_head(queue->q);
         // OCCARB: arbitrate between the core queue's best request and the DMA queue's best request
         // (refresh/"other" requests keep absolute precedence).
         if (dmaq.size() && queue != &otherq) {
-            auto dreq = scheduler->get_head(dmaq.q);
+            auto dreq = (src_policy == SrcPolicy::BLISS) ? bliss_head(dmaq.q) : scheduler->get_head(dmaq.q);
             if (pick_dma(req, queue->q.end(), dreq)) { queue = &dmaq; req = dreq; }
         }
         if (req == queue->q.end() || !is_ready(req)) {
@@ -716,6 +760,7 @@ public:
         if (req->is_first_command) {
             req->is_first_command = false;
             if (req->is_dma) dma_cmds++; else core_cmds++;  // OCCARB
+            if (src_policy == SrcPolicy::BLISS) bliss_served(*req);  // BLISS
             int coreid = req->coreid;
             if (req->type == Request::Type::READ || req->type == Request::Type::WRITE) {
               channel->update_serving_requests(req->addr_vec.data(), 1, clk);
@@ -826,6 +871,7 @@ public:
                 if (!(!cr && dr)) return false;
                 if (relaxed_strict && bank_has_core_req(dma)) { strict_blocked++; return false; }
                 return true;
+            case SrcPolicy::BLISS:     return bliss_better(dma, core);
             case SrcPolicy::DMAFirst:  return dr || !cr;
             case SrcPolicy::FRFCFS:
             default: {

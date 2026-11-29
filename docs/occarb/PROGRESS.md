@@ -693,3 +693,34 @@ Simulator code/config changes are tracked separately in
   2. Variance itself differs by policy; error bars in Fig. 2 will show this.
   3. To reproduce "Core-first loses [L%] of packets" (RX), the buffer-size sweep must include small S
      (e.g. 32–64 KB). Planned for Step 10.
+
+### Step 8: BLISS baseline
+- Status: in progress
+- BLISS (Subramanian et al., ICCD 2014), as described in the paper's related work: ranks sources by
+  memory behaviour and does not model I/O as special.
+  - Sources: each core id, plus the NIC as one more source (id 64).
+  - A source served more than `bliss_threshold` (4) times in a row is blacklisted.
+  - Order: non-blacklisted first, then ready row hit, then ready, then oldest. Applied both inside
+    each queue (`bliss_head`) and between the core candidate and the DMA candidate (`pick_dma`).
+  - The blacklist is cleared every `bliss_clear_cycles` (10,000) controller cycles.
+  - Ramulator cfg: `src_policy = BLISS`, optional `bliss_threshold`, `bliss_clear_cycles`.
+  - Stat: `bliss_blacklistings_<ch>`.
+- Delivery (user request: no patch files, no Python): 7 one-line `sed` commands plus one code block
+  (`occarb/step8/bliss_block.txt`, inserted with `sed '/anchor/r file'`). Each is followed by a `grep`
+  check. All 7 anchors were verified to be unique in the Step 7 `Controller.h`.
+- Unit tests `occarb/step8/test_bliss.cc` (Claude container): **9/9 PASS**.
+  - 8a: setup + completion.
+  - 8b: a DMA row-hit stream already open in bank X, with core reads to other rows of X arriving
+    60 ticks later. BLISS blacklists the NIC and core latency drops from 492 to 252 ticks.
+  - 8c: threshold = 1e9 never blacklists; a 50-cycle clear gives more re-blacklisting (14 vs 1).
+  - 8d: with a single source, blacklisting doesn't change the schedule.
+  - 8e: core-only traffic completes; no key == FRFCFS, unchanged by the BLISS code.
+  - Step 6 and Step 7 unit tests still pass on the BLISS build; the ZSim file passes a syntax check.
+  - Test-writing notes: the first 8b version (core reads in other banks, or all requests arriving
+    at t = 0) showed no difference. BLISS only matters when a stream is *already* hogging an open
+    row in the same bank, so the test now sets up exactly that.
+- ZSim checks `occarb/step8/run_check.sh`:
+  - 8f: regressions (Step 4/6/7 unit tests; Step 1 within 0.5% of 26,459,523).
+  - 8g: BLISS in the log; blacklistings > 0 in a real run; zero loss on 1 core; S reported vs FR-FCFS.
+- `occarb/step8/stress_bliss.sh 3 256` adds a BLISS row to the Step 7 stress table.
+- Run 1: _(pending)_

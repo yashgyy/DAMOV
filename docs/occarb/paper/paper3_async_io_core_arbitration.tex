@@ -125,7 +125,7 @@ Table~\ref{tab:robust} extends this result across link rates and buffer sizes: \
 
 \begin{table}[t]
 \centering
-\caption{Training slowdown across link rates ($\rho=1$, 256\,kB) and buffer sizes ($\rho=1$, 10\,GbE); $^{*}$: packet loss; bold: lowest}
+\caption{Slowdown and packet loss across link rates (256\,kB) and buffer sizes (10\,GbE), $\rho=1$; bold: best}
 \label{tab:robust}
 \footnotesize
 \setlength{\tabcolsep}{4pt}
@@ -134,10 +134,14 @@ Table~\ref{tab:robust} extends this result across link rates and buffer sizes: \
  & 1\,GbE & 10\,GbE & 25\,GbE & 32\,kB & 1\,MB \\
 \midrule
 FR-FCFS    & 1.011 & 1.046 & 1.169 & 1.047 & 1.042 \\
-Core-first & 1.009 & 1.034$^{*}$ & 1.125$^{*}$ & \textbf{1.030}$^{*}$ & 1.034 \\
+Core-first & 1.009 & 1.034 & 1.125 & \textbf{1.030} & 1.034 \\
 DMA-first  & \textbf{1.006} & 1.050 & 1.169 & 1.050 & 1.047 \\
-BLISS      & 1.040 & 1.054 & \textbf{1.124} & 1.060$^{*}$ & 1.061 \\
+BLISS      & 1.040 & 1.054 & \textbf{1.124} & 1.060 & 1.061 \\
 \name{}    & 1.010 & \textbf{1.034} & 1.127 & 1.033 & \textbf{1.025} \\
+\midrule
+\multicolumn{6}{@{}l}{\emph{Packet loss (\%)}} \\
+Core-first & 0 & 0.008 & 0.10 & 0.24 & 0 \\
+\name{}    & \textbf{0} & \textbf{0} & \textbf{0} & \textbf{0} & \textbf{0} \\
 \bottomrule
 \end{tabular}
 \end{table}

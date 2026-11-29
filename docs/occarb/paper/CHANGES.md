@@ -98,3 +98,13 @@ The results section also reports 25 GbE (1.169× → 1.127×, 0 loss) from E2.
     - 1 MB: OCCARB.
   - Note: the reviewer comment named Core-first (1.125) as the 25 GbE best; the actual best is BLISS (1.124).
 - The body still ends on page 2.
+
+## Revision 5 — packet-loss rows in Table III
+
+- Table III gains a "Packet loss (%)" block under the slowdown rows:
+  Core-first 0 / 0.008 / 0.10 / 0.24 / 0 and OCCARB 0 in every column (bold).
+  Values come from the E2/E3 sweep (occarb/step11 agg.csv, nic loss %).
+- The asterisks that marked lossy cells were removed (the numbers now say it directly),
+  so the BLISS 32 kB cell is unmarked; its loss is not in the new rows.
+- Caption shortened to: "Slowdown and packet loss across link rates (256 kB) and buffer
+  sizes (10 GbE), rho=1; bold: best". This keeps the body on 2 pages; references stay on page 3.

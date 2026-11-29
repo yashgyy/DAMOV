@@ -162,3 +162,8 @@ compare every scheduler against one reference scheduler instead, and separate li
 - Error bars thinner (0.3pt, 75% opacity) with small caps; light horizontal grid lines.
 - Points dodged horizontally (-0.016 .. +0.016 in rho) so overlapping points and bars stay visible;
   caption says "points offset slightly for clarity". x ticks at 0, 0.25, 0.5, 0.75, 1.
+
+## Revision 12 — no sideways shift in Fig. 2
+- Removed the horizontal dodge (all points at their exact rho again) and the caption note
+  "points offset slightly for clarity". x range -0.03..1.03 so the end markers are not clipped.
+  Other Rev. 11 styling (thin lines, outlined distinct markers, light error bars, grid) kept.

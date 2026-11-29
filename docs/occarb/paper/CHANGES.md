@@ -149,3 +149,9 @@ compare every scheduler against one reference scheduler instead, and separate li
 - Audit: every number in the text and in Table III/Fig. 2 recomputed from the 4-decimal geometric means
   (FR 1.0113/1.0460/1.1690; CF 1.0091/1.0343/1.1247; DF 1.0061/1.0497/1.1686; BLISS 1.0399/1.0540/1.1235;
   OCC 1.0099/1.0335/1.1268; buffers and per-model values from PROGRESS.md); all match after rounding.
+
+## Revision 10 — Fig. 2 markers, robustness sentence
+- Fig. 2: markers get a black border (`every mark/.append style={draw=black,line width=0.4pt}` in the axis options)
+  and are slightly larger (mark size 1.2pt -> 1.5pt).
+- "fastest at 10 GbE and with 32 kB and 1 MB buffers, and within 0.4% of the fastest elsewhere" ->
+  "fastest at 10 GbE for every buffer size, and within 0.4% of the fastest at 1 and 25 GbE" (user edited locally too).

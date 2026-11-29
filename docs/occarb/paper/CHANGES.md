@@ -112,3 +112,13 @@ The results section also reports 25 GbE (1.169× → 1.127×, 0 loss) from E2.
 ## Revision 6 — Fig. 2 colour
 - OCCARB's curve used pgfplots' 5th default style (blue), the same colour as FR-FCFS.
   It is now teal with a diamond marker (`\addplot+[mark size=1.2pt,thick,teal,mark=diamond*]`).
+
+## Revision 7 — metrics defined precisely (Section III)
+- Old: "training slowdown S = T_overlap/T_alone (geometric mean of workloads; three runs), packet loss,
+  link underruns and time in each mode."
+- New: "slowdown S = T_overlap/T_alone (T_alone: rho=0; geometric mean over workloads of three-run means),
+  packet loss (dropped/received), link underruns (idle upload slots) and time in URGENT mode."
+- Matches analyze.sh: T_alone = mean cycles of the E1 rho=0 runs per model; S averaged over the 3 runs,
+  then geometric mean over models; loss = rx_dropped/rx_arrived; underruns = tx_underruns/(tx_sent+tx_underruns);
+  only URGENT residency is reported in the paper.
+- Baselines shortened to "static core-first and DMA-first priority" to keep the body on 2 pages.

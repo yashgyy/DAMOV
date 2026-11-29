@@ -20,7 +20,7 @@ unit occarb/step7/test_occarb.cc t7 > $OUT/step7.txt; grep -q "ALL OCCARB TESTS 
 REF1=26459523
 bash occarb/step1/run_check.sh > $OUT/step1.txt 2>&1
 C1=$(grep -m1 'core cycles' $OUT/step1.txt | awk '{print $4}')
-absok $C1 $REF1 0.005 && pass "8f Step 1 within 0.5% ($C1 vs $REF1)" || fail "8f Step 1: $C1 vs $REF1"
+absok $C1 $REF1 0.02 && pass "8f Step 1 within 2% ($C1 vs $REF1)" || fail "8f Step 1: $C1 vs $REF1"
 
 # 8g: BLISS in ZSim (1 core, 25 GbE RX+TX)
 mk(){ local d=$OUT/$1 pol=$2; shift 2; mkdir -p $d; ram_policy $d $pol

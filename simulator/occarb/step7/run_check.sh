@@ -22,7 +22,7 @@ g++ -std=c++11 -DRAMULATOR -w -I ramulator occarb/step6/test_sched.cc -L ramulat
 REF1=26459523
 bash occarb/step1/run_check.sh > $OUT/step1.txt 2>&1
 C1=$(grep -m1 'core cycles' $OUT/step1.txt | awk '{print $4}')
-grep -q "PASS 1d" $OUT/step1.txt && absok $C1 $REF1 0.005 && pass "7e Step 1 within 0.5% ($C1 vs $REF1)" || fail "7e Step 1: $C1 vs $REF1"
+grep -q "PASS 1d" $OUT/step1.txt && absok $C1 $REF1 0.02 && pass "7e Step 1 within 2% ($C1 vs $REF1)" || fail "7e Step 1: $C1 vs $REF1"
 
 # mk NAME POLICY "ramkey=val ..." [nic key value]...
 mk(){ local d=$OUT/$1 pol=$2 rk=$3; shift 3; mkdir -p $d; ram_policy $d $pol

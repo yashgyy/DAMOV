@@ -1,3 +1,6 @@
 occarb/workloads/fltrain/fltrain
 occarb/*/out/
 occarb/*/stress_out/
+occarb/results/
+occarb/step10/jobs.txt
+occarb/step10/run.log

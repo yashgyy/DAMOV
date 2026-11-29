@@ -43,7 +43,7 @@ Simulator code/config changes are tracked separately in
 | 7 | OCCARB scheduler (3 modes + hysteresis) | ✅ done |
 | 8 | BLISS baseline | ✅ done |
 | 9 | Workloads: DNN / RNN / LSTM / GRU training (own C++) | ✅ done |
-| 10 | Experiment sweep scripts | ⏭ next |
+| 10 | Experiment sweep scripts | ⏳ in progress |
 | 11 | Analysis, Fig. 2, fill placeholders | ☐ |
 
 ### Step details and verification checks
@@ -808,3 +808,32 @@ Simulator code/config changes are tracked separately in
       slowdowns will likely be smaller than with STREAM.
     - For the paper this is realistic: FL clients training small-batch models.
 - **Step 9: DONE.**
+
+### Step 10: Experiment sweep
+- Status: in progress
+- Host: 96 cores, 125 GB RAM (118 GB available). Default parallelism 12 (configurable).
+- Experiment matrix (all 4-core, Table II system, ROI = 1 training iteration, 3 repeats, one build):
+
+  | exp | what | settings | runs |
+  |---|---|---|---|
+  | E1 | Fig. 2: S vs ρ | 4 models × {ρ = 0 baseline (FR-FCFS, NIC off)} + 5 policies × ρ ∈ {0.25, 0.5, 0.75, 1}; 10 GbE; S = 256 KB | 252 |
+  | E2 | link rate | 5 policies × 4 models × {1, 25} GbE; ρ = 1; 256 KB | 120 |
+  | E3 | buffer size | 5 policies × 4 models × S ∈ {32, 64, 1024} KB; ρ = 1; 10 GbE | 180 |
+  | E4 | OCCARB thresholds | 6 (θlo, θhi) pairs on 2-bit levels × 4 models; ρ = 1; 10 GbE; 256 KB | 72 |
+
+  - Policies: FR-FCFS, CoreFirst, DMAFirst, BLISS, OCCARB (θ = 0.25/0.75 unless E4).
+  - NIC period 1M CPU cycles (~100 windows per iteration).
+- Scripts (`occarb/step10/`):
+  - `run_one.sh` runs one point into `occarb/results/<EXP>/<ID>/`, writes PARAMS and DONE
+    (rc, seconds), and skips finished runs. `DRYRUN=1` only writes configs.
+  - `sweep.sh jobs [pilot|all|E1..E4]` / `run [PARALLEL]` / `status`. Parallel via `xargs -P`;
+    restartable.
+  - `collect.sh` writes everything to `occarb/results/results.csv` (cycles, instrs, DRAM requests,
+    row hits, RX arrived/dropped/bytes, TX pkts/underruns/bytes, OCCARB mode cycles/transitions,
+    BLISS blacklistings, sim seconds).
+- Pre-check (Claude container):
+  - all scripts pass `bash -n`;
+  - job counts are 6 (pilot), 252, 120, 180, 72, 624 (all);
+  - a DRYRUN of the pilot produced correct configs: 4 cores; NIC on with 10 GbE / ρ = 1 / 256 KB;
+    `OMP_NUM_THREADS = 4`; OCCARB θ in the Ramulator cfg; the ρ = 0 baseline has the NIC disabled.
+- Pilot (6 runs: LSTM, baseline + 5 policies at ρ = 1, 10 GbE): _(pending)_

@@ -979,3 +979,12 @@ Core-first's (lowest) slowdown, and reduces FR-FCFS's NIC-induced slowdown by ab
 - 2026-11-29: the user pasted the LaTeX source of a **different** paper ("PhaSched: Round-Phase-Aware
   Memory Scheduling for FL Clients", with its own results). It was not used for, and not mixed into,
   the OCCARB results. Clarification requested.
+
+### Step 12 (optional): E5, DMA-queue proxy evaluation
+- Purpose: the paper says the controller's own DMA-queue fill can replace the NIC sideband. This was
+  implemented and unit-tested (7c) but not yet evaluated in ZSim.
+- `run_one.sh` gains the policy name `OCCARB_DMAQ` (OCCARB + `occarb_source = dmaq`). Two `sed` edits,
+  dry-run verified in the Claude container.
+- E5 = 4 models × 3 repeats, 10 GbE, ρ = 1, 256 kB, θ = 0.25/0.75 (12 runs; same build as E1, so it uses
+  E1's baselines).
+- Result: _(pending)_

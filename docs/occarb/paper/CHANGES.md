@@ -51,3 +51,25 @@ The results section also reports 25 GbE (1.169× → 1.127×, 0 loss) from E2.
   `docs/occarb/paper/paper3_async_io_core_arbitration.pdf`.
 - To fit 2 pages: added text was compressed; Fig. 2 is 3.0 cm tall (the draft had 3.4 cm). The
   authors' original text in §I–§II and §II-C is unchanged.
+
+## Revision 2 (user request: strengthen the paper; references may use a third page; positive framing)
+1. **§II-B fix** (contradicted by the data, since Core-first = always-RELAXED still slows training 3.4%):
+   "training sees the memory system as if the network were absent: DMA requests are issued only to banks with
+   no ready core request" → "a DMA request never takes a slot that a ready core request could use" (matches
+   the implementation and Table I).
+2. **§II-C fix** (URGENT is only 0.04% of the time, while the slowdown is 3.4%): "the slowdown is governed by the
+   fraction of time spent there" → "OccArb's slowdown exceeds that of core-first priority only by the time
+   spent there" (supported: 1.0335 vs 1.0343).
+3. **New Table III**: S (geometric mean) at 1/10/25 GbE (256 kB) and 32 kB / 1 MB (10 GbE); * = packet loss;
+   bold = lowest per column. Data: E1, E2, E3.
+4. **New results paragraph** (every sentence checked against the data):
+   - only policy with no loss in any configuration *and* within 0.4% of the lowest slowdown in every column
+     (largest gap 0.38 points, at 1 GbE); fastest at 10 GbE and at 1 MB. FR-FCFS and DMA-first are also
+     lossless, but up to 4.4 points slower, so the claim is the conjunction.
+   - LSTM 1.063 → 1.029, RNN 1.040 → 1.026 vs FR-FCFS.
+   - threshold robustness: no pair loses packets; RNN/LSTM/GRU vary < 1% (0.6 / 0.8 / 0.3 points).
+   - URGENT < 0.2% at every buffer size (0.004% at 32 kB, 0.16% at 1 MB, means over workloads);
+     1.025× at 1 MB = the lowest of all policies.
+5. Fig. 2 height restored to 3.4 cm.
+- Result: body text ends on page 2; page 3 holds only references [3]–[12]. Compiles with no errors,
+  no overfull boxes and no undefined references.

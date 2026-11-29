@@ -10,8 +10,8 @@ D="occarb/results/$EXP/$ID"
 [ -f "$D/DONE" ] && exit 0
 rm -rf "$D"; mkdir -p "$D"
 FL="$SIM/occarb/workloads/fltrain/fltrain"
-ram_policy "$D" "$POL"
-[ "$POL" = OCCARB ] && { ram_set "$D" occarb_theta_lo "$LO"; ram_set "$D" occarb_theta_hi "$HI"; }
+if [ "$POL" = OCCARB_DMAQ ]; then ram_policy "$D" OCCARB; ram_set "$D" occarb_source dmaq; else ram_policy "$D" "$POL"; fi
+[ "${POL%_DMAQ}" = OCCARB ] && { ram_set "$D" occarb_theta_lo "$LO"; ram_set "$D" occarb_theta_hi "$HI"; }
 gen_cfg "$D/run.cfg" 4 r "$FL $M iters=1 warmup=1" 100000000000L ramulator-configs/DDR4-occarb.cfg
 if awk "BEGIN{exit !($RHO > 0)}"; then
   nic_set "$D/run.cfg" enable true; nic_set "$D/run.cfg" linkGbps "$LINK"; nic_set "$D/run.cfg" rho "$RHO"; nic_set "$D/run.cfg" bufKB "$BUF"

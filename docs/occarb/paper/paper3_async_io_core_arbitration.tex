@@ -93,10 +93,10 @@ Mode & Entered when & Service order \\
 \end{tabular}
 \end{table}
 
-In \textsc{relaxed} mode training sees the memory system as if the network were absent: DMA requests are issued only to banks with no ready core request. In \textsc{neutral} mode both classes compete under FR-FCFS~\cite{frfcfs}, the baseline behaviour. In \textsc{urgent} mode the controller serves DMA requests first and in row-hit order. Because DMA streams are sequential, a short urgent burst drains the buffer quickly; the mode persists until occupancy falls below $\theta_{lo}$, and this hysteresis prevents oscillation around $\theta_{hi}$.
+In \textsc{relaxed} mode a DMA request never takes a slot that a ready core request could use. In \textsc{neutral} mode both classes compete under FR-FCFS~\cite{frfcfs}, the baseline behaviour. In \textsc{urgent} mode the controller serves DMA requests first and in row-hit order. Because DMA streams are sequential, a short urgent burst drains the buffer quickly; the mode persists until occupancy falls below $\theta_{lo}$, and this hysteresis prevents oscillation around $\theta_{hi}$.
 
 \subsection{Properties}
-\emph{Loss avoidance:} if $\theta_{hi}$ leaves headroom of at least the data that arrives during one worst-case core burst, the buffer cannot overflow as long as DRAM bandwidth exceeds the link rate. \emph{Minimal core slowdown:} cores yield only in \textsc{urgent} mode, so the slowdown is governed by the fraction of time spent there, which we report. \emph{Cost:} two comparators, a 2-bit mode register and one source bit per queue entry; no per-thread counters, periods or deadlines.
+\emph{Loss avoidance:} if $\theta_{hi}$ leaves headroom of at least the data that arrives during one worst-case core burst, the buffer cannot overflow as long as DRAM bandwidth exceeds the link rate. \emph{Minimal core slowdown:} cores yield only in \textsc{urgent} mode, so \name{}'s slowdown exceeds that of core-first priority only by the time spent there, which we report. \emph{Cost:} two comparators, a 2-bit mode register and one source bit per queue entry; no per-thread counters, periods or deadlines.
 
 \section{Evaluation Methodology}
 We implement \name{} in the Ramulator~\cite{ramulator} controller of DAMOV-SIM~\cite{damov}, with ZSim~\cite{zsim} modelling cores and caches; Ramulator runs at the DRAM clock. \emph{Network model:} a DMA injector at the ZSim--Ramulator boundary models a full-duplex NIC with 256\,kB receive and transmit buffers: packets arrive at the link rate and are dropped if they do not fit; cache-bypassing DMA requests drain and fill the buffers; the injector exports $o$. \emph{System and workloads:} Table~\ref{tab:config}; clients train an MLP, RNN, LSTM or GRU (9--48\,MB of weights and gradients) over one simulated training iteration. We vary the overlap ratio $\rho$, the fraction of training time with concurrent DMA traffic, from 0 to 1, and the link rate over 1, 10 and 25\,GbE. \emph{Baselines:} FR-FCFS, core-first static priority, DMA-first static priority, and BLISS (NIC as one source). \emph{Metrics:} training slowdown $S=T_{overlap}/T_{alone}$ (geometric mean of workloads; three runs), packet loss, link underruns and time in each mode.
@@ -121,10 +121,31 @@ Workloads & MLP, RNN, LSTM, GRU training; batch 8; $\rho\in[0,1]$ \\
 \section{Preliminary Results}
 Fig.~\ref{fig:results} plots training slowdown against $\rho$ at 10\,GbE. Under full overlap, FR-FCFS and DMA-first slow training by 1.046$\times$ and 1.050$\times$. Core-first keeps the slowdown at 1.034$\times$ but loses 0.008\% of packets (0.24\% with 32\,kB buffers) and idles the upload link in 0.33\% of slots. \name{} achieves 1.034$\times$ with 0\% loss and no idle slots at any buffer size, spending 0.04\% of the time in \textsc{urgent} mode; BLISS is slowest (1.054$\times$). At 25\,GbE, \name{} cuts the slowdown from 1.169$\times$ to 1.127$\times$ without loss. The best thresholds are $\theta_{lo}=\,$0.25 and $\theta_{hi}=\,$0.75 of the buffer size.
 
+Table~\ref{tab:robust} extends this result across link rates and buffer sizes: \name{} is the only policy that loses no packets in any configuration and stays within 0.4\% of the lowest slowdown in every column, and it is the fastest policy at 10\,GbE and with 1\,MB buffers. The benefit is largest for the recurrent workloads, whose weights are streamed at every time step: \name{} lowers the slowdown of the LSTM from 1.063$\times$ to 1.029$\times$ and that of the RNN from 1.040$\times$ to 1.026$\times$ relative to FR-FCFS. \name{} is also robust to its thresholds: none of the six $(\theta_{lo},\theta_{hi})$ pairs loses packets, and for the RNN, LSTM and GRU the slowdown varies by less than 1\% across them. Larger buffers give \name{} more slack to defer DMA traffic; its time in \textsc{urgent} mode stays below 0.2\% for every buffer size (0.004\% at 32\,kB, 0.16\% at 1\,MB), and with 1\,MB buffers it reaches 1.025$\times$, the lowest slowdown of all policies.
+
+\begin{table}[t]
+\centering
+\caption{Training slowdown across link rates ($\rho=1$, 256\,kB) and buffer sizes ($\rho=1$, 10\,GbE); $^{*}$: packet loss; bold: lowest}
+\label{tab:robust}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+ & 1\,GbE & 10\,GbE & 25\,GbE & 32\,kB & 1\,MB \\
+\midrule
+FR-FCFS    & 1.011 & 1.046 & 1.169 & 1.047 & 1.042 \\
+Core-first & 1.009 & 1.034$^{*}$ & 1.125$^{*}$ & \textbf{1.030}$^{*}$ & 1.034 \\
+DMA-first  & \textbf{1.006} & 1.050 & 1.169 & 1.050 & 1.047 \\
+BLISS      & 1.040 & 1.054 & \textbf{1.124} & 1.060$^{*}$ & 1.061 \\
+\name{}    & 1.010 & \textbf{1.034} & 1.127 & 1.033 & \textbf{1.025} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
 \begin{figure}[t]
 \centering
 \begin{tikzpicture}
-\begin{axis}[width=\columnwidth,height=3.0cm,xmin=0,xmax=1,ymin=1,ymax=1.07,
+\begin{axis}[width=\columnwidth,height=3.4cm,xmin=0,xmax=1,ymin=1,ymax=1.07,
   xlabel={Overlap ratio $\rho$},ylabel={Training slowdown},
   ytick={1,1.02,1.04,1.06},yticklabel style={/pgf/number format/fixed,/pgf/number format/precision=2},
   label style={font=\scriptsize},tick label style={font=\scriptsize},

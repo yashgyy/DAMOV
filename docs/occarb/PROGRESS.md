@@ -950,3 +950,32 @@ S is the geometric mean over DNN, GRU, LSTM, RNN; loss and underruns are means.
 **Honest summary for the paper:** OCCARB never loses packets or starves the upload. It achieves
 Core-first's (lowest) slowdown, and reduces FR-FCFS's NIC-induced slowdown by about 25–27% at
 10–25 GbE. The gains concentrate in the RNN/LSTM workloads; DNN shows no gain and needs investigation.
+
+**Fig. 2 data (S vs ρ, 10 GbE, 256 KB; geometric mean over models; ± = min/max over repeats):**
+
+| ρ | FR-FCFS | Core-first | DMA-first | BLISS | OCCARB |
+|---|---|---|---|---|---|
+| 0    | 1 | 1 | 1 | 1 | 1 |
+| 0.25 | 1.0162 | 1.0108 | 1.0096 | 1.0322 | **1.0066** |
+| 0.5  | 1.0256 | **1.0116** | 1.0252 | 1.0434 | 1.0171 |
+| 0.75 | 1.0325 | **1.0145** | 1.0331 | 1.0453 | 1.0239 |
+| 1    | 1.0460 | 1.0343 | 1.0497 | 1.0540 | **1.0335** |
+
+- OCCARB is below FR-FCFS, DMA-first and BLISS at every ρ. Versus Core-first it is lower at ρ = 0.25
+  and 1 and higher at 0.5 and 0.75; the error bars overlap (±0.4–1.8%). So **in slowdown OCCARB ≈ Core-first**.
+  The difference between them is loss/underruns (Core-first > 0, OCCARB 0).
+- BLISS is the worst at every ρ > 0 (it blacklists the cores during long DMA streaks).
+
+**E4 thresholds (per model, S mean):**
+- Geometric-mean best: θlo = 0.25 / θhi = 0.75. No pair loses packets.
+- Per model:
+  - GRU and RNN are flat (±0.3%).
+  - LSTM prefers lower θhi: 0.25/0.25 gives 1.0244 vs 1.0300.
+  - DNN varies 1.045–1.078 with a ±2–3% spread, so its threshold ranking is not significant.
+- Important: **DNN's OCCARB(0.25, 0.75) is 1.0451 in E4 vs 1.0657 in E1**, the same configuration in two
+  batches, a 2% difference. So the "DNN: no gain" observation in E1 lies **within DNN's noise**. DNN
+  needs more repeats (e.g. 10) before any per-model claim.
+
+- 2026-11-29: the user pasted the LaTeX source of a **different** paper ("PhaSched: Round-Phase-Aware
+  Memory Scheduling for FL Clients", with its own results). It was not used for, and not mixed into,
+  the OCCARB results. Clarification requested.

@@ -855,3 +855,28 @@ Simulator code/config changes are tracked separately in
     expected in E3 (small S) and E2 (25 GbE).
   - RX arrived scales with run length (fixed link rate × duration), as expected.
   - Sweep time estimate: 624 × 3.4 min ≈ 35 CPU-hours → ~1.1 h with 32 in parallel.
+
+### Step 11: Analysis (prepared while the sweep runs)
+- No gnuplot, `column` or Python in the user's container, so analysis is **bash + awk only**:
+  `occarb/step11/analyze.sh [BUF_KB]` (default 256). It reads `occarb/results/results.csv` and writes
+  `occarb/results/analysis/`:
+  - `agg.csv`: one row per configuration. Mean / min / max S over repeats, loss %, underrun %,
+    URGENT %, transitions, blacklistings. **S = cycles / T_alone(model)**, where T_alone is the mean
+    of the 3 E1 ρ = 0 runs (NIC off). Failed runs (rc ≠ 0) are skipped with a warning.
+  - `summary.txt`: full tables per experiment.
+  - `paper_numbers.txt`:
+    - [A] [A'] [D] [L%] [B] [C%] [U%] at 10 GbE, ρ = 1, chosen buffer. S is the geometric mean over
+      models; percentages are means.
+    - [x] [y]: the E4 pair with the lowest loss, then the lowest S.
+    - [range] and [S].
+    - Per-model rows; link-rate table (1/10/25 GbE); buffer-size table (32/64/256/1024 KB).
+  - `fig2_<model>.dat` and `fig2_all.dat` (geometric mean over models): S vs ρ, with min/max error bars.
+  - `fig2.tex`: a pgfplots figure with the data inline, ready to paste into the paper.
+  - `fig2.svg`: drawn by awk, viewable in any browser.
+- Pre-check (Claude container) with a **synthetic** 624-row results.csv in the same format:
+  - The script recovers the injected values exactly (e.g. S = 1.0798 / 1.0401 / 1.0699 / 1.0809 / 1.0320
+    for injected 8.0 / 4.0 / 7.0 / 8.1 / 3.2%; injected loss 5% / 10% at 64 / 32 KB).
+  - fig2.svg renders correctly (checked with headless Chromium).
+  - Fixed during testing: the CSV header got sorted into the data (it showed up as a fake model);
+    y-axis labels now have 3 decimals.
+  - **The synthetic data was deleted afterwards.** No synthetic numbers are in the repository.

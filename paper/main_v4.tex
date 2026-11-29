@@ -122,21 +122,21 @@ Round & one round; $K$=2/2/1/1 minibatches of \\
 \end{table}
 
 \section{Preliminary Results}
-Fig.~\ref{fig:results} shows round time normalised to FR-FCFS. \name{} shortens the round by 0.4\% on average (geometric mean; up to 1.1\%, MLP). Table~\ref{tab:phases} breaks the round down: ingress and egress take the same time under all schedulers, so the gain lies in training, which takes 82--93\% of the round and where write-backs compete with reads: average read latency falls by 1.2\% (up to 2.8\%, GRU), the MLP's median read latency by 20\%, and tail (P99) read latency stays within $\pm$3\% of FR-FCFS. Scheduling matters on these clients: FCFS lengthens the round by 7.6\%, the row-hit cap by 0.9\% and BLISS by 1.1\%, confirming that thread-level fairness does not capture phase behaviour. DRAM energy, estimated from command counts and DDR4 datasheet currents, falls by 0.4\% (up to 1.2\%, MLP), with up to 11\% fewer row activations.
+Fig.~\ref{fig:results} shows round time normalised to FR-FCFS. \name{} shortens the round by 0.4\% on average (geometric mean; up to 1.1\%, MLP). Ingress and egress take the same time under all schedulers (Table~\ref{tab:phases} lists the training phase), so the gain lies in training, which takes 82--93\% of the round and where write-backs compete with reads: average read latency falls by 1.2\% (up to 2.8\%, GRU), the MLP's median read latency by 20\%, and tail (P99) read latency stays within $\pm$3\% of FR-FCFS. Scheduling matters on these clients: FCFS lengthens the round by 7.6\%, the row-hit cap by 0.9\% and BLISS by 1.1\%, confirming that thread-level fairness does not capture phase behaviour. DRAM energy, estimated from command counts and DDR4 datasheet currents, falls by 0.4\% (up to 1.2\%, MLP), with up to 11\% fewer row activations.
 
 \begin{table}[t]
 \centering
-\caption{Per-phase round breakdown (M CPU cycles) and average training read latency (DRAM cycles): FR-FCFS / \name{}}
+\caption{Training phase: time (M CPU cycles) and average read latency (DRAM cycles), FR-FCFS / \name{}}
 \label{tab:phases}
 \footnotesize
-\begin{tabular}{@{}lrrrr@{}}
+\begin{tabular}{@{}lrr@{}}
 \toprule
-Client & Ingress & Train & Egress & Read latency \\
+Client & Train time & Read latency \\
 \midrule
-MLP  & 48.5 & 442.0 / 435.9   & 48.5 & 129.5 / 127.0 \\
-CNN  & 65.1 & 1260.1 / 1258.5 & 65.1 & 62.4 / 62.5 \\
-LSTM & 28.3 & 703.6 / 702.4   & 28.3 & 68.0 / 67.8 \\
-GRU  & 21.2 & 477.3 / 476.5   & 21.2 & 67.2 / 65.3 \\
+MLP  & 442.0 / 435.9   & 129.5 / 127.0 \\
+CNN  & 1260.1 / 1258.5 & 62.4 / 62.5 \\
+LSTM & 703.6 / 702.4   & 68.0 / 67.8 \\
+GRU  & 477.3 / 476.5   & 67.2 / 65.3 \\
 \bottomrule
 \end{tabular}
 \end{table}

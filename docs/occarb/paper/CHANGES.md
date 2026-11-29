@@ -81,3 +81,20 @@ The results section also reports 25 GbE (1.169× → 1.127×, 0 loss) from E2.
   I/O slack."
 - Data: E5, 12 runs. Geometric-mean S = 1.0491; 0 loss and 0 underruns in all runs.
 - The body still ends on page 2; references are on page 3.
+
+## Revision 4 (reviewer-style comments)
+- "BLISS is slowest (1.054×)" → "BLISS is slowest at 10 GbE (1.054×)". At 25 GbE BLISS is the fastest (1.124, bold
+  in Table III), so the unqualified clause looked contradictory.
+- The Table III claim is reworded to compare only against valid (lossless) alternatives:
+  - Old: "only policy that loses no packets in any configuration and stays within 0.4% of the lowest slowdown in
+    every column, and it is the fastest policy at 10 GbE and with 1 MB buffers".
+  - New: "only policy that loses no packets in any configuration; among the lossless policies it is the fastest at
+    10 GbE and with 32 kB and 1 MB buffers, and within 0.4% of the fastest elsewhere".
+  - Check (per-column fastest lossless policy):
+    - 1 GbE: DMA-first 1.0061 (OCCARB +0.38 points);
+    - 10 GbE: OCCARB;
+    - 25 GbE: BLISS 1.1235, lossless at 25 GbE (OCCARB +0.33);
+    - 32 kB: OCCARB (Core-first 1.0297 is lossy);
+    - 1 MB: OCCARB.
+  - Note: the reviewer comment named Core-first (1.125) as the 25 GbE best; the actual best is BLISS (1.124).
+- The body still ends on page 2.

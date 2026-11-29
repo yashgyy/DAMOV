@@ -837,3 +837,21 @@ Simulator code/config changes are tracked separately in
   - a DRYRUN of the pilot produced correct configs: 4 cores; NIC on with 10 GbE / ρ = 1 / 256 KB;
     `OMP_NUM_THREADS = 4`; OCCARB θ in the Ramulator cfg; the ρ = 0 baseline has the NIC disabled.
 - Pilot (6 runs: LSTM, baseline + 5 policies at ρ = 1, 10 GbE): _(pending)_
+- **Pilot result** (LSTM, 4 cores, 10 GbE RX+TX, ρ = 1, S = 256 KB, 1 repeat). All 6 runs rc = 0; **3.4 min/run**
+  (35–60 s of the time is the NIC-off baseline).
+
+  | policy | cycles | S | RX arrived | RX dropped | TX underruns | URGENT cycles |
+  |---|---|---|---|---|---|---|
+  | baseline (NIC off) | 132,088,205 | 1.000 | – | – | – | – |
+  | FR-FCFS   | 142,677,003 | 1.0802 | 49,540 | 0 | 0 | – |
+  | BLISS     | 142,801,005 | 1.0811 | 49,583 | 0 | 0 | – |
+  | DMA-first | 141,041,385 | 1.0678 | 48,971 | 0 | 0 | – |
+  | Core-first| 137,286,120 | 1.0394 | 47,668 | 0 | 0 | – |
+  | **OCCARB**| **136,334,005** | **1.0321** | 47,338 | **0** | **0** | 20,372 |
+
+  - On a real FL workload, **OCCARB cuts the NIC-induced slowdown from 8.0% (FR-FCFS) to 3.2%**, a 60%
+    reduction, and is better than Core-first (3.9%), with no loss and no underruns.
+  - At 10 GbE / 256 KB, no policy loses packets (the buffer has enough slack). Loss differences are
+    expected in E3 (small S) and E2 (25 GbE).
+  - RX arrived scales with run length (fixed link rate × duration), as expected.
+  - Sweep time estimate: 624 × 3.4 min ≈ 35 CPU-hours → ~1.1 h with 32 in parallel.

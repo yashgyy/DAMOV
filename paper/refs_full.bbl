@@ -36,11 +36,6 @@ P.~Kairouz \emph{et~al.}, ``Advances and open problems in federated learning,''
   \emph{Foundations and Trends in Machine Learning}, vol.~14, no. 1--2, pp.
   1--210, 2021.
 
-\bibitem{resnet}
-K.~He, X.~Zhang, S.~Ren, and J.~Sun, ``Deep residual learning for image
-  recognition,'' in \emph{Proc. IEEE Conf. Computer Vision and Pattern
-  Recognition (CVPR)}, 2016.
-
 \bibitem{frfcfs}
 S.~Rixner, W.~J. Dally, U.~J. Kapasi, P.~Mattson, and J.~D. Owens, ``Memory
   access scheduling,'' in \emph{Proc. Int. Symp. Computer Architecture (ISCA)},

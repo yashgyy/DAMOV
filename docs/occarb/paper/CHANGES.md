@@ -23,7 +23,7 @@ See `docs/occarb/PROGRESS.md` → "RESULTS".
 | Table II [4] [1] [64] | 4 cores, 1 channel, 64-entry queues | simulated system |
 | Fig. 2 | real data, 5 policies (BLISS added), min/max error bars, y-axis 1.00–1.07 | E1 |
 
-The abstract also reports 25 GbE (1.169× → 1.127×, 0 loss) from E2.
+The results section also reports 25 GbE (1.169× → 1.127×, 0 loss) from E2.
 
 ## Text changes (and why)
 1. **Workloads:** "ResNet-18, MobileNetV2" → MLP, RNN, LSTM, GRU training (the user's decision;
@@ -35,11 +35,19 @@ The abstract also reports 25 GbE (1.169× → 1.127×, 0 loss) from E2.
    - Workload sizes; one simulated training iteration after a warm-up.
    - BLISS treats the NIC as one more source.
    - Metrics: geometric mean, 3 runs with min/max bars, link underruns.
-3. **Results paragraph:** adds BLISS, the 32 kB loss, 25 GbE, and per-workload notes (LSTM/RNN gains;
-   GRU barely affected; MLP differences not significant because of run-to-run variation).
+3. **Results paragraph:** adds BLISS (1.054×), Core-first's 0.24% loss at 32 kB and its 0.33% idle
+   upload slots, and 25 GbE (1.169× → 1.127×, 0 loss). Per-workload details (LSTM 1.063 → 1.029,
+   RNN 1.040 → 1.026, GRU < 2%, MLP not significant) were cut for space; they are in PROGRESS.md.
 4. **Conclusion:** one clause stating the main finding (matches core-first slowdown, no loss).
 
 ## Claims deliberately NOT made (not supported by the data)
 - "OCCARB is faster than Core-first". The difference (1.0335 vs 1.0343) is within the ~0.5%
   cross-batch noise.
 - Per-model gains for the MLP. Its run-to-run spread is several percent.
+
+## Length
+- The paper compiles with pdflatex (TeX Live, IEEEtran) to **2 pages**, like the original draft,
+  with no errors, no overfull boxes and no undefined references. PDF:
+  `docs/occarb/paper/paper3_async_io_core_arbitration.pdf`.
+- To fit 2 pages: added text was compressed; Fig. 2 is 3.0 cm tall (the draft had 3.4 cm). The
+  authors' original text in §I–§II and §II-C is unchanged.

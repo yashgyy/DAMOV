@@ -17,7 +17,7 @@
 \maketitle
 
 \begin{abstract}
-In asynchronous federated learning (FL), model downloads and update uploads overlap with local training, so DMA traffic from the network interface and memory traffic from the cores compete at the memory controller. Serving them with one policy either slows training or lets network buffers overflow. We propose \name{}, which uses the occupancy of the network buffers as a direct measure of how long I/O traffic can wait and moves DMA requests among three priority levels accordingly. \name{} needs two threshold comparisons and no per-thread state. In DAMOV-SIM, on four FL training workloads under full overlap at 10\,GbE, it cuts training slowdown from 1.046$\times$ to 1.034$\times$ (from 1.169$\times$ to 1.127$\times$ at 25\,GbE) while keeping packet loss at 0\%.
+In asynchronous federated learning (FL), model downloads and update uploads overlap with local training, so DMA traffic from the network interface and memory traffic from the cores compete at the memory controller. Serving them with one policy either slows training or lets network buffers overflow. We propose \name{}, which uses the occupancy of the network buffers as a direct measure of how long I/O traffic can wait and moves DMA requests among three priority levels accordingly. \name{} needs two threshold comparisons and no per-thread state. In DAMOV-SIM, on four FL training workloads under full overlap at 10\,GbE, it cuts training slowdown from 1.046$\times$ to 1.034$\times$ while keeping packet loss at 0\%.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -99,7 +99,7 @@ In \textsc{relaxed} mode training sees the memory system as if the network were 
 \emph{Loss avoidance:} if $\theta_{hi}$ leaves headroom of at least the data that arrives during one worst-case core burst, the buffer cannot overflow as long as DRAM bandwidth exceeds the link rate. \emph{Minimal core slowdown:} cores yield only in \textsc{urgent} mode, so the slowdown is governed by the fraction of time spent there, which we report. \emph{Cost:} two comparators, a 2-bit mode register and one source bit per queue entry; no per-thread counters, periods or deadlines.
 
 \section{Evaluation Methodology}
-We implement \name{} in the Ramulator~\cite{ramulator} controller of DAMOV-SIM~\cite{damov}, with ZSim~\cite{zsim} modelling cores and caches; Ramulator advances at the DRAM clock (DAMOV-SIM ticks it at the core clock by default). \emph{Network model:} a DMA injector at the ZSim--Ramulator boundary models a full-duplex NIC with 256\,kB receive and transmit buffers. 1500-byte packets arrive at the link rate and are dropped when they do not fit (packet loss); the receive buffer is emptied by cache-bypassing 64-byte DMA writes and the transmit buffer filled by DMA reads, with up to 64 outstanding per direction; a packet slot with no data ready idles the link (underrun). The injector exports $o$ to the controller. \emph{System and workloads:} Table~\ref{tab:config}; each client trains one of four models with real forward and backward passes and SGD in C++/OpenMP on synthetic data: an MLP (1024-2048-2048-10), an Elman RNN (hidden 1024), an LSTM and a GRU (hidden 512), with sequence length 8 and batch size 8. Weights and gradients (9--48\,MB) exceed the L3. Each run simulates one training iteration after a warm-up iteration. We vary the overlap ratio $\rho$, the fraction of training time with concurrent DMA traffic, from 0 to 1, and the link rate over 1, 10 and 25\,GbE. \emph{Baselines:} FR-FCFS, core-first static priority, DMA-first static priority, and BLISS, which treats the NIC as one more source. \emph{Metrics:} training slowdown $S=T_{overlap}/T_{alone}$ (geometric mean over workloads; mean of three runs, bars show minimum and maximum), packet-loss rate, link underruns, and time spent in each mode.
+We implement \name{} in the Ramulator~\cite{ramulator} controller of DAMOV-SIM~\cite{damov}, with ZSim~\cite{zsim} modelling cores and caches; Ramulator runs at the DRAM clock. \emph{Network model:} a DMA injector at the ZSim--Ramulator boundary models a full-duplex NIC with 256\,kB receive and transmit buffers: packets arrive at the link rate and are dropped if they do not fit; cache-bypassing DMA requests drain and fill the buffers; the injector exports $o$. \emph{System and workloads:} Table~\ref{tab:config}; clients train an MLP, RNN, LSTM or GRU (9--48\,MB of weights and gradients) over one simulated training iteration. We vary the overlap ratio $\rho$, the fraction of training time with concurrent DMA traffic, from 0 to 1, and the link rate over 1, 10 and 25\,GbE. \emph{Baselines:} FR-FCFS, core-first static priority, DMA-first static priority, and BLISS (NIC as one source). \emph{Metrics:} training slowdown $S=T_{overlap}/T_{alone}$ (geometric mean of workloads; three runs), packet loss, link underruns and time in each mode.
 
 \begin{table}[t]
 \centering
@@ -111,8 +111,7 @@ We implement \name{} in the Ramulator~\cite{ramulator} controller of DAMOV-SIM~\
 Cores & 4 $\times$ 4-wide out-of-order x86-64, 2.4\,GHz \\
 Caches & 32\,kB L1, 256\,kB L2, 8\,MB shared L3 \\
 Memory & DDR4-2400, 1 channel, 64-entry queues \\
-NIC model & 256\,kB RX + TX buffers (32\,kB--1\,MB swept); \\
- & 1, 10 and 25\,GbE \\
+NIC model & 256\,kB RX/TX buffers (32\,kB--1\,MB); 1/10/25\,GbE \\
 Thresholds & $\theta_{lo},\theta_{hi}$ swept over 0.25--0.75 of the buffer \\
 Workloads & MLP, RNN, LSTM, GRU training; batch 8; $\rho\in[0,1]$ \\
 \bottomrule
@@ -120,12 +119,12 @@ Workloads & MLP, RNN, LSTM, GRU training; batch 8; $\rho\in[0,1]$ \\
 \end{table}
 
 \section{Preliminary Results}
-Fig.~\ref{fig:results} plots training slowdown against $\rho$ at 10\,GbE. Under full overlap, FR-FCFS and DMA-first slow training by 1.046$\times$ and 1.050$\times$. Core-first keeps the slowdown at 1.034$\times$ but loses 0.008\% of packets and idles the upload link in 0.33\% of its packet slots; with a 32\,kB buffer its loss rises to 0.24\%. \name{} achieves 1.034$\times$ with 0\% loss and no underruns at every buffer size, spending 0.04\% of the time in \textsc{urgent} mode. BLISS, which has no notion of I/O slack, is slowest (1.054$\times$). At 25\,GbE, \name{} cuts the slowdown from 1.169$\times$ (FR-FCFS) to 1.127$\times$ without loss, while core-first (1.125$\times$) loses 0.10\% of packets. The gains concentrate in the recurrent workloads (LSTM: 1.063$\times$ to 1.029$\times$; RNN: 1.040$\times$ to 1.026$\times$); the GRU, whose working set barely exceeds the L3, slows by less than 2\% under every policy, and the MLP varies too much between runs for its per-policy differences to be significant. The best thresholds are $\theta_{lo}=\,$0.25 and $\theta_{hi}=\,$0.75 of the buffer size.
+Fig.~\ref{fig:results} plots training slowdown against $\rho$ at 10\,GbE. Under full overlap, FR-FCFS and DMA-first slow training by 1.046$\times$ and 1.050$\times$. Core-first keeps the slowdown at 1.034$\times$ but loses 0.008\% of packets (0.24\% with 32\,kB buffers) and idles the upload link in 0.33\% of slots. \name{} achieves 1.034$\times$ with 0\% loss and no idle slots at any buffer size, spending 0.04\% of the time in \textsc{urgent} mode; BLISS is slowest (1.054$\times$). At 25\,GbE, \name{} cuts the slowdown from 1.169$\times$ to 1.127$\times$ without loss. The best thresholds are $\theta_{lo}=\,$0.25 and $\theta_{hi}=\,$0.75 of the buffer size.
 
 \begin{figure}[t]
 \centering
 \begin{tikzpicture}
-\begin{axis}[width=\columnwidth,height=3.4cm,xmin=0,xmax=1,ymin=1,ymax=1.07,
+\begin{axis}[width=\columnwidth,height=3.0cm,xmin=0,xmax=1,ymin=1,ymax=1.07,
   xlabel={Overlap ratio $\rho$},ylabel={Training slowdown},
   ytick={1,1.02,1.04,1.06},yticklabel style={/pgf/number format/fixed,/pgf/number format/precision=2},
   label style={font=\scriptsize},tick label style={font=\scriptsize},
@@ -140,12 +139,12 @@ Fig.~\ref{fig:results} plots training slowdown against $\rho$ at 10\,GbE. Under 
 \legend{FR-FCFS,Core-first,DMA-first,BLISS,\name{}}
 \end{axis}
 \end{tikzpicture}
-\caption{Training slowdown versus overlap ratio at 10\,GbE (geometric mean over four workloads; bars: min/max of three runs; lower is better).}
+\caption{Training slowdown versus overlap ratio at 10\,GbE (lower is better; bars: min/max of three runs).}
 \label{fig:results}
 \end{figure}
 
 \section{Conclusion and Ongoing Work}
-In asynchronous FL, network and training traffic overlap at the memory controller. \name{} treats network buffer occupancy as the slack of I/O traffic and gives DMA requests priority only when that slack runs out: it matches the training slowdown of core-first priority while losing no packets. We are extending the evaluation to the aggregator, where many concurrent uploads overlap with aggregation, and to setting the thresholds adaptively from the measured link rate.
+In asynchronous FL, network and training traffic overlap at the memory controller. \name{} treats network buffer occupancy as the slack of I/O traffic and gives DMA requests priority only when that slack runs out, matching core-first slowdown without packet loss. We are extending the evaluation to the aggregator, where many concurrent uploads overlap with aggregation, and to setting the thresholds adaptively from the measured link rate.
 
 \bibliographystyle{IEEEtran}
 \bibliography{refs}

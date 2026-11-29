@@ -43,8 +43,8 @@ Simulator code/config changes are tracked separately in
 | 7 | OCCARB scheduler (3 modes + hysteresis) | ✅ done |
 | 8 | BLISS baseline | ✅ done |
 | 9 | Workloads: DNN / RNN / LSTM / GRU training (own C++) | ✅ done |
-| 10 | Experiment sweep scripts | ⏳ in progress |
-| 11 | Analysis, Fig. 2, fill placeholders | ☐ |
+| 10 | Experiment sweep scripts | ✅ done |
+| 11 | Analysis, Fig. 2, fill placeholders | ✅ done (paper filled, 2 pages) |
 
 ### Step details and verification checks
 

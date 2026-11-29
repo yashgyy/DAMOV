@@ -754,3 +754,37 @@ Simulator code/config changes are tracked separately in
 ### Step 9: Workloads (planning)
 - The user has no workloads besides STREAM and wants **DNN, RNN, LSTM, GRU** training workloads (in addition to,
   or instead of, the paper's ResNet-18 / MobileNetV2).
+- **Decisions (user):** (1) write **own C++ training kernels** (no Python, no frameworks; Pin 2.14 cannot run
+  PyTorch); (2) evaluate **only DNN, RNN, LSTM, GRU**. ResNet-18 / MobileNetV2 are dropped.
+  - **Paper impact:** the workload sentence in §III and Table II ("ResNet-18, MobileNetV2") must change to
+    "DNN (MLP), RNN, LSTM and GRU training".
+- Implementation: `occarb/workloads/fltrain/` (`nn.h`, `fltrain.cc`, `build.sh`). C++11 + OpenMP, float32.
+  - Models:
+    - DNN: MLP 1024-2048-2048-10, ReLU.
+    - RNN: Elman tanh, D = 256, H = 1024.
+    - LSTM: gates i/f/g/o, D = 256, H = 512, forget bias 1.
+    - GRU: PyTorch form r/z/n, D = 256, H = 512.
+    - The sequence models are many-to-one over T = 8 steps with full BPTT. All use C = 10 classes,
+      **batch 8** (FL client), softmax cross-entropy and SGD.
+  - Footprint (weights + gradients): DNN 48 MB, RNN 10 MB, LSTM 12 MB, GRU 9 MB. All exceed the 8 MB L3.
+  - Work per iteration: 303 / 504 / 604 / 453 MFLOP.
+  - Every GEMM reads each weight row exactly once: forward `gemm_nn` parallel over output-column
+    blocks; `gemm_nt` / `gemm_tn` parallel over weight rows. Small-batch training therefore streams
+    weights and gradients from DRAM.
+  - Synthetic, learnable data: label = argmax((Σ_t x_t) · Teacher), 4 fixed batches.
+  - **ZSim ROI = exactly one training iteration** (forward + backward + SGD), after 1 warm-up
+    iteration. Every run does fixed work, so S = T_overlap / T_alone compares identical work.
+    This is cleaner than STREAM's instruction window.
+  - Built with `-O3 -fopenmp`, **SSE only (no -march / AVX)** so Pin 2.14 can run it; the check script
+    verifies this with objdump. ROI markers come from `simulator/misc/hooks/zsim_hooks.h` (magic ops 1025/1026).
+- Native tests (`fltrain check`, Claude container): **8/8 PASS**.
+  - 9a gradient checks (central difference, 12 random entries per tensor), worst relative error:
+    DNN 0.030 (ReLU kinks), RNN 0.0008, LSTM 0.0030, GRU 0.0079.
+  - 9b training on a fixed dataset, loss after 200 SGD steps: DNN 1.69→0.09, RNN 1.41→0.004,
+    LSTM 1.39→0.05, GRU 1.43→0.03.
+  - Native time per iteration (4 threads): DNN ~16 ms, RNN ~27 ms, LSTM ~27 ms, GRU ~19 ms.
+- ZSim checks (`occarb/step9/run_check.sh`):
+  - 9c: footprint > L3.
+  - 9d: 1 core per model, ROI = 1 iteration; cycles, instructions, DRAM GB/s, row-hit rate.
+  - 9e: 4 cores per model × 2 repeats (spread).
+- Run 1: _(pending)_

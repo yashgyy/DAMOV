@@ -40,8 +40,8 @@ Simulator code/config changes are tracked separately in
 | 5a | Memory clock fidelity: optional CPU/DRAM clock divider | ✅ done |
 | 5b | Integrate NIC injector at the ZSim–Ramulator boundary | ✅ done |
 | 6 | Static baselines: Core-first, DMA-first | ✅ done |
-| 7 | OCCARB scheduler (3 modes + hysteresis) | ⏳ in progress |
-| 8 | BLISS baseline | ☐ |
+| 7 | OCCARB scheduler (3 modes + hysteresis) | ✅ done |
+| 8 | BLISS baseline | ⏭ next |
 | 9 | Workloads: ResNet-18 / MobileNetV2 training ROI | ☐ |
 | 10 | Experiment sweep scripts | ☐ |
 | 11 | Analysis, Fig. 2, fill placeholders | ☐ |
@@ -665,3 +665,31 @@ Simulator code/config changes are tracked separately in
       changed to ≥ 2 transitions.
   - 7i PASS: S = CF 1.4856, FR 1.4938, OC 1.4863, DF 1.4971; loss 0 everywhere. OCCARB ≈ CoreFirst on 1 core.
 - **Step 7 correctness: DONE.** Next: 4-core stress experiment (effect size vs noise).
+- **Stress experiment 1** (`stress.sh 3 256`: 4 cores STREAM Copy, 40M instrs, 25 GbE RX+TX, S = 256 KB/direction,
+  θlo/θhi = 0.25/0.75, 3 repeats; T_alone = 22.63M cycles, mean of 3):
+
+  | policy | S mean [min, max] | RX loss | TX underruns (3 runs) | URGENT % |
+  |---|---|---|---|---|
+  | FR-FCFS | 1.7366 [1.6502, 1.8408] | 0 | 0 | – |
+  | CoreFirst | 1.6494 [1.6402, 1.6638] | 0 | **670** | – |
+  | DMAFirst | 1.7010 [1.6525, 1.7928] | 0 | 0 | – |
+  | **OCCARB** | **1.6373 [1.6329, 1.6414]** | **0** | **0** | 0.19 |
+
+  - **OCCARB has the lowest slowdown and no loss or underruns.** Its range does not overlap
+    FR-FCFS's (max 1.641 < min 1.650): **−5.7% mean slowdown vs FR-FCFS**, −3.7% vs DMAFirst.
+  - CoreFirst gets a similar slowdown (1.649) but **starves the upload**: 670 TX packet slots with no
+    data (link idle, ≈0.7% of TX slots). In this configuration the paper's "Core-first loses packets"
+    shows up as lost **TX goodput**, not RX drops; with 256 KB the RX buffer absorbs the deferral.
+    A smaller S is needed to see RX loss.
+  - OCCARB spends only 0.19% of the time in URGENT. Those short bursts are enough to keep TX fed
+    (0 underruns), which is the paper's mechanism working as intended.
+  - **Noise vs effect:** prioritising policies (CoreFirst, OCCARB) also have a **much narrower spread**
+    (±0.5%) than FR-FCFS / DMAFirst (±6%). Giving cores priority removes most of the chaotic
+    core-vs-DMA row-conflict interleaving. The OCCARB vs FR-FCFS gap is clearly larger than the noise.
+    OCCARB vs CoreFirst differs mainly in goodput, not slowdown.
+- **Step 7: DONE.** The effect exceeds the noise, so no extra noise reduction is needed before Step 8.
+  Paper-relevant observations (recorded for the write-up):
+  1. Report TX underruns / goodput alongside RX loss. Core-first's damage shows up as upload starvation.
+  2. Variance itself differs by policy; error bars in Fig. 2 will show this.
+  3. To reproduce "Core-first loses [L%] of packets" (RX), the buffer-size sweep must include small S
+     (e.g. 32–64 KB). Planned for Step 10.

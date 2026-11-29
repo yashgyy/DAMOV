@@ -73,3 +73,11 @@ The results section also reports 25 GbE (1.169× → 1.127×, 0 loss) from E2.
 5. Fig. 2 height restored to 3.4 cm.
 - Result: body text ends on page 2; page 3 holds only references [3]–[12]. Compiles with no errors,
   no overfull boxes and no undefined references.
+
+## Revision 3: DMA-queue proxy result (E5)
+- Added at the end of the second results paragraph: "Without the sideband, using the occupancy of the
+  controller's DMA queue as a proxy, OccArb still loses no packets and never idles the link (1.049×); the NIC
+  occupancy signal lowers the slowdown further to 1.034×, confirming buffer occupancy as the right measure of
+  I/O slack."
+- Data: E5, 12 runs. Geometric-mean S = 1.0491; 0 loss and 0 underruns in all runs.
+- The body still ends on page 2; references are on page 3.

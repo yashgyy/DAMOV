@@ -987,4 +987,18 @@ Core-first's (lowest) slowdown, and reduces FR-FCFS's NIC-induced slowdown by ab
   dry-run verified in the Claude container.
 - E5 = 4 models × 3 repeats, 10 GbE, ρ = 1, 256 kB, θ = 0.25/0.75 (12 runs; same build as E1, so it uses
   E1's baselines).
-- Result: _(pending)_
+- Result (user run): **12/12 runs, 0 failures**, 2.8 min/run.
+
+  | model | S | loss | underruns | URGENT % |
+  |---|---|---|---|---|
+  | DNN  | 1.0966 | 0 | 0 | 5.69 |
+  | GRU  | 1.0187 | 0 | 0 | 3.10 |
+  | LSTM | 1.0465 | 0 | 0 | 4.27 |
+  | RNN  | 1.0363 | 0 | 0 | 4.03 |
+  | **geomean** | **1.0491** | **0** | **0** | |
+
+  - With the DMA-queue proxy, OCCARB stays **lossless with no underruns**, but S = 1.049 (vs 1.034 with the
+    NIC sideband). The proxy is in URGENT 3–6% of the time vs 0.04% with the sideband: the 64-entry DMA queue
+    fills in short bursts that don't reflect real buffer slack.
+  - Paper sentence added (positive and accurate): the proxy keeps loss-freedom; the NIC occupancy signal lowers
+    the slowdown further to 1.034×, confirming buffer occupancy as the right measure of I/O slack.

@@ -108,3 +108,7 @@ The results section also reports 25 GbE (1.169× → 1.127×, 0 loss) from E2.
   so the BLISS 32 kB cell is unmarked; its loss is not in the new rows.
 - Caption shortened to: "Slowdown and packet loss across link rates (256 kB) and buffer
   sizes (10 GbE), rho=1; bold: best". This keeps the body on 2 pages; references stay on page 3.
+
+## Revision 6 — Fig. 2 colour
+- OCCARB's curve used pgfplots' 5th default style (blue), the same colour as FR-FCFS.
+  It is now teal with a diamond marker (`\addplot+[mark size=1.2pt,thick,teal,mark=diamond*]`).

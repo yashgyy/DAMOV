@@ -137,3 +137,15 @@ compare every scheduler against one reference scheduler instead, and separate li
 - Text: abstract "shortens training iterations by 1.2% relative to FR-FCFS (3.6% at 25 GbE)"; results in % faster/slower
   than FR-FCFS; LSTM 3.2%, RNN 1.3%; 1 MB 1.6% faster; DMA-queue proxy 1.003 (FR-FCFS speed), NIC signal 1.2% faster.
 - Fig. 2 height 3.4 -> 3.0 cm and shorter captions to keep the body on 2 pages.
+
+## Revision 9 — overhead context, wording, full number audit
+- Added: "Under full overlap, network traffic lengthens FR-FCFS iterations by 4.6% (16.9% at 25 GbE)";
+  OCCARB "is 1.2% faster, removing over a quarter of that overhead" ((1.0460-1.0335)/0.0460 = 27.2%).
+- "Minimal core slowdown" -> "Minimal core delay".
+- Fixed ambiguity: "the NIC occupancy signal makes it 1.2% faster" (read as vs. the proxy, which is really 1.5%)
+  -> "with the NIC occupancy signal it is 1.2% faster than FR-FCFS".
+- Space: "Table III extends this result across link rates and buffer sizes:" -> "Across Table III,";
+  dropped "0.004% at 32 kB" from the URGENT-residency parenthesis (keeps "0.16% at 1 MB").
+- Audit: every number in the text and in Table III/Fig. 2 recomputed from the 4-decimal geometric means
+  (FR 1.0113/1.0460/1.1690; CF 1.0091/1.0343/1.1247; DF 1.0061/1.0497/1.1686; BLISS 1.0399/1.0540/1.1235;
+  OCC 1.0099/1.0335/1.1268; buffers and per-model values from PROGRESS.md); all match after rounding.

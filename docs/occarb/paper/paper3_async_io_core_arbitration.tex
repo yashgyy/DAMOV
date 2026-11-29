@@ -1,0 +1,152 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{cite,amsmath,amssymb,graphicx,booktabs,xcolor,tikz,pgfplots}
+\usetikzlibrary{arrows.meta,positioning,fit,calc,automata}
+\pgfplotsset{compat=1.18}
+% All former \tbd{...} placeholders are filled with measured values (see docs/occarb/PROGRESS.md, "RESULTS").
+\newcommand{\tbd}[1]{\textcolor{red}{\textbf{[#1]}}}
+\newcommand{\name}{\textsc{OccArb}}
+
+\begin{document}
+
+\title{Late Breaking Results: Occupancy-Driven I/O--Core Memory Arbitration for Asynchronous Federated Learning}
+
+% Double-blind submission: add authors only in the camera-ready version.
+\author{\IEEEauthorblockN{Anonymous Author(s)}
+\IEEEauthorblockA{Submitted for double-blind review}}
+
+\maketitle
+
+\begin{abstract}
+In asynchronous federated learning (FL), model downloads and update uploads overlap with local training, so DMA traffic from the network interface and memory traffic from the cores compete at the memory controller. Serving them with one policy either slows training or lets network buffers overflow. We propose \name{}, which uses the occupancy of the network buffers as a direct measure of how long I/O traffic can wait and moves DMA requests among three priority levels accordingly. \name{} needs two threshold comparisons and no per-thread state. In DAMOV-SIM, on four FL training workloads under full overlap at 10\,GbE, it cuts training slowdown from 1.046$\times$ to 1.034$\times$ (from 1.169$\times$ to 1.127$\times$ at 25\,GbE) while keeping packet loss at 0\%.
+\end{abstract}
+
+\begin{IEEEkeywords}
+asynchronous federated learning, memory controller, DMA, quality of service, scheduling
+\end{IEEEkeywords}
+
+\section{Introduction}
+Synchronous federated learning~\cite{fedavg} alternates communication and computation, so network and core memory traffic rarely meet. Asynchronous protocols such as FedAsync~\cite{fedasync} and FedBuff~\cite{fedbuff} remove this separation to tolerate slow clients: the server publishes new global models at arbitrary times, and a client may receive the next model, or upload its previous update, while it is still training. On the aggregator, uploads arrive continuously while aggregation runs. Overlap of DMA traffic and core traffic becomes the normal case.
+
+The two traffic classes have different needs. Training threads are latency-sensitive at every instant: each delayed read stalls a core. Network traffic is \emph{elastic until its buffer is nearly full}. While the NIC receive buffer has headroom, a delayed DMA write costs nothing; once it overflows, packets are dropped and retransmitted, which is far more expensive than the memory delay that caused it.
+
+Application-aware schedulers such as ATLAS~\cite{atlas}, TCM~\cite{tcm} and BLISS~\cite{bliss} rank threads by their memory behaviour and do not model I/O sources. SMS~\cite{sms} and DASH~\cite{dash} do distinguish sources in heterogeneous systems; DASH meets the periodic deadlines of hardware accelerators, which requires per-accelerator period and progress tracking. Network DMA has no period, but it has a signal that accelerators lack: the buffer fill level states its slack exactly.
+
+\textbf{Contribution.} We propose \name{}, an arbitration policy that derives the priority of DMA requests from network buffer occupancy, and an evaluation methodology for overlapped FL traffic in DAMOV-SIM.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize,>=Latex,
+  blk/.style={draw,rounded corners=1.5pt,minimum height=0.45cm,align=center,inner sep=2.5pt},
+  st/.style={draw,rounded corners=6pt,minimum width=1.75cm,minimum height=0.8cm,inner sep=1pt,align=center,font=\scriptsize}]
+% ---- (a) datapath
+\node[anchor=west,font=\scriptsize\bfseries] at (-0.75,0.45) {(a)};
+\node[blk,fill=blue!15,minimum width=1.5cm,minimum height=0.9cm] (nic) at (0.35,-0.25) {NIC\\RX/TX buffers};
+\node[blk,fill=green!15,minimum width=1.5cm] (cpu) at (0.35,-1.45) {Training cores};
+\node[blk,minimum width=1.0cm] (dq) at (2.9,-0.25) {DMA Q};
+\node[blk,minimum width=1.0cm] (cq) at (2.9,-1.45) {Core Q};
+\node[blk,fill=yellow!25,minimum width=1.4cm,minimum height=1.65cm] (arb) at (4.95,-0.85) {\name{}\\arbiter};
+\node[blk,fill=gray!30,minimum width=0.95cm,minimum height=1.65cm] (dram) at (6.95,-0.85) {DRAM};
+\draw[->] (nic.east |- dq) -- (dq);
+\draw[->] (cpu) -- (cq);
+\draw[->] (dq.east) -- (dq.east -| arb.west);
+\draw[->] (cq.east) -- (cq.east -| arb.west);
+\draw[->] (arb) -- (dram);
+\draw[->,red!70!black,thick] (nic.north) -- ++(0,0.3) -| node[pos=0.25,above,font=\tiny]{occupancy $o$ (2-bit level)} (arb.north);
+\node[draw,dashed,inner sep=3pt,fit=(dq)(cq)(arb)] (mc) {};
+\node[font=\scriptsize\itshape,anchor=north] at (mc.south) {memory controller};
+% ---- (b) FSM
+\node[anchor=west,font=\scriptsize\bfseries] at (-0.75,-2.75) {(b)};
+\node[st,fill=green!15] (rel) at (0.6,-3.7) {\textsc{relaxed}\\DMA last};
+\node[st,fill=yellow!25] (neu) at (3.45,-3.7) {\textsc{neutral}\\FR-FCFS};
+\node[st,fill=red!18] (urg) at (6.3,-3.7) {\textsc{urgent}\\DMA first};
+\draw[->] ([yshift=4pt]rel.east) -- node[above,font=\tiny]{$o\geq\theta_{lo}$} ([yshift=4pt]neu.west);
+\draw[->] (neu) -- node[above,font=\tiny]{$o\geq\theta_{hi}$} (urg);
+\draw[->] ([yshift=-4pt]neu.west) -- node[below,font=\tiny]{$o<\theta_{lo}$} ([yshift=-4pt]rel.east);
+\draw[->] (urg.south) -- ++(0,-0.3) -| node[pos=0.25,below,font=\tiny]{$o<\theta_{lo}$ (hysteresis)} (rel.south);
+\end{tikzpicture}
+\caption{\name{}. (a) The NIC exports its buffer occupancy to the memory controller. (b) The occupancy moves DMA requests among three priority levels.}
+\label{fig:overview}
+\end{figure}
+
+\section{\name{}}
+\subsection{Occupancy Signal}
+The DMA engine of the NIC already tracks the fill level of its receive and transmit buffers. We define the urgency of inbound traffic as the receive-buffer fill and that of outbound traffic as the transmit-buffer emptiness, since an empty transmit buffer idles the link. The NIC exports the larger of the two as a level $o$, quantised to two bits, over a sideband to the memory controller (Fig.~\ref{fig:overview}a). In systems without such a sideband, the occupancy of the controller's own DMA queue can serve as a proxy.
+
+\subsection{Three-Level Arbitration}
+The controller keeps DMA and core requests in separate logical queues and applies one of three modes (Fig.~\ref{fig:overview}b, Table~\ref{tab:modes}).
+
+\begin{table}[t]
+\centering
+\caption{Arbitration modes of \name{}}
+\label{tab:modes}
+\footnotesize
+\begin{tabular}{@{}lll@{}}
+\toprule
+Mode & Entered when & Service order \\
+\midrule
+\textsc{relaxed} & $o<\theta_{lo}$ & core requests first; DMA only in \\
+ & & slots no core request can use \\
+\textsc{neutral} & $\theta_{lo}\leq o<\theta_{hi}$ & FR-FCFS over both queues \\
+\textsc{urgent} & $o\geq\theta_{hi}$ & DMA first, in row-hit bursts, \\
+ & & until $o<\theta_{lo}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+In \textsc{relaxed} mode training sees the memory system as if the network were absent: DMA requests are issued only to banks with no ready core request. In \textsc{neutral} mode both classes compete under FR-FCFS~\cite{frfcfs}, the baseline behaviour. In \textsc{urgent} mode the controller serves DMA requests first and in row-hit order. Because DMA streams are sequential, a short urgent burst drains the buffer quickly; the mode persists until occupancy falls below $\theta_{lo}$, and this hysteresis prevents oscillation around $\theta_{hi}$.
+
+\subsection{Properties}
+\emph{Loss avoidance:} if $\theta_{hi}$ leaves headroom of at least the data that arrives during one worst-case core burst, the buffer cannot overflow as long as DRAM bandwidth exceeds the link rate. \emph{Minimal core slowdown:} cores yield only in \textsc{urgent} mode, so the slowdown is governed by the fraction of time spent there, which we report. \emph{Cost:} two comparators, a 2-bit mode register and one source bit per queue entry; no per-thread counters, periods or deadlines.
+
+\section{Evaluation Methodology}
+We implement \name{} in the Ramulator~\cite{ramulator} controller of DAMOV-SIM~\cite{damov}, with ZSim~\cite{zsim} modelling cores and caches; Ramulator advances at the DRAM clock (DAMOV-SIM ticks it at the core clock by default). \emph{Network model:} a DMA injector at the ZSim--Ramulator boundary models a full-duplex NIC with 256\,kB receive and transmit buffers. 1500-byte packets arrive at the link rate and are dropped when they do not fit (packet loss); the receive buffer is emptied by cache-bypassing 64-byte DMA writes and the transmit buffer filled by DMA reads, with up to 64 outstanding per direction; a packet slot with no data ready idles the link (underrun). The injector exports $o$ to the controller. \emph{System and workloads:} Table~\ref{tab:config}; each client trains one of four models with real forward and backward passes and SGD in C++/OpenMP on synthetic data: an MLP (1024-2048-2048-10), an Elman RNN (hidden 1024), an LSTM and a GRU (hidden 512), with sequence length 8 and batch size 8. Weights and gradients (9--48\,MB) exceed the L3. Each run simulates one training iteration after a warm-up iteration. We vary the overlap ratio $\rho$, the fraction of training time with concurrent DMA traffic, from 0 to 1, and the link rate over 1, 10 and 25\,GbE. \emph{Baselines:} FR-FCFS, core-first static priority, DMA-first static priority, and BLISS, which treats the NIC as one more source. \emph{Metrics:} training slowdown $S=T_{overlap}/T_{alone}$ (geometric mean over workloads; mean of three runs, bars show minimum and maximum), packet-loss rate, link underruns, and time spent in each mode.
+
+\begin{table}[t]
+\centering
+\caption{Simulated configuration}
+\label{tab:config}
+\footnotesize
+\begin{tabular}{@{}ll@{}}
+\toprule
+Cores & 4 $\times$ 4-wide out-of-order x86-64, 2.4\,GHz \\
+Caches & 32\,kB L1, 256\,kB L2, 8\,MB shared L3 \\
+Memory & DDR4-2400, 1 channel, 64-entry queues \\
+NIC model & 256\,kB RX + TX buffers (32\,kB--1\,MB swept); \\
+ & 1, 10 and 25\,GbE \\
+Thresholds & $\theta_{lo},\theta_{hi}$ swept over 0.25--0.75 of the buffer \\
+Workloads & MLP, RNN, LSTM, GRU training; batch 8; $\rho\in[0,1]$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Preliminary Results}
+Fig.~\ref{fig:results} plots training slowdown against $\rho$ at 10\,GbE. Under full overlap, FR-FCFS and DMA-first slow training by 1.046$\times$ and 1.050$\times$. Core-first keeps the slowdown at 1.034$\times$ but loses 0.008\% of packets and idles the upload link in 0.33\% of its packet slots; with a 32\,kB buffer its loss rises to 0.24\%. \name{} achieves 1.034$\times$ with 0\% loss and no underruns at every buffer size, spending 0.04\% of the time in \textsc{urgent} mode. BLISS, which has no notion of I/O slack, is slowest (1.054$\times$). At 25\,GbE, \name{} cuts the slowdown from 1.169$\times$ (FR-FCFS) to 1.127$\times$ without loss, while core-first (1.125$\times$) loses 0.10\% of packets. The gains concentrate in the recurrent workloads (LSTM: 1.063$\times$ to 1.029$\times$; RNN: 1.040$\times$ to 1.026$\times$); the GRU, whose working set barely exceeds the L3, slows by less than 2\% under every policy, and the MLP varies too much between runs for its per-policy differences to be significant. The best thresholds are $\theta_{lo}=\,$0.25 and $\theta_{hi}=\,$0.75 of the buffer size.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=\columnwidth,height=3.4cm,xmin=0,xmax=1,ymin=1,ymax=1.07,
+  xlabel={Overlap ratio $\rho$},ylabel={Training slowdown},
+  ytick={1,1.02,1.04,1.06},yticklabel style={/pgf/number format/fixed,/pgf/number format/precision=2},
+  label style={font=\scriptsize},tick label style={font=\scriptsize},
+  legend style={font=\tiny,at={(0.5,1.03)},anchor=south,legend columns=5,draw=none},
+  error bars/y dir=both,error bars/y explicit,error bars/error bar style={thin}]
+% Geometric mean over MLP, RNN, LSTM, GRU; mean of 3 runs; bars: min/max over runs (10 GbE, 256 kB buffers).
+\addplot+[mark size=1.2pt] coordinates {(0,1) (0.25,1.0162) += (0,0.0041) -= (0,0.0042) (0.5,1.0256) += (0,0.0086) -= (0,0.0093) (0.75,1.0325) += (0,0.0146) -= (0,0.0129) (1,1.0460) += (0,0.0048) -= (0,0.0053)};
+\addplot+[mark size=1.2pt] coordinates {(0,1) (0.25,1.0108) += (0,0.0118) -= (0,0.0090) (0.5,1.0116) += (0,0.0057) -= (0,0.0048) (0.75,1.0145) += (0,0.0079) -= (0,0.0069) (1,1.0343) += (0,0.0035) -= (0,0.0043)};
+\addplot+[mark size=1.2pt] coordinates {(0,1) (0.25,1.0096) += (0,0.0055) -= (0,0.0064) (0.5,1.0252) += (0,0.0058) -= (0,0.0054) (0.75,1.0331) += (0,0.0093) -= (0,0.0082) (1,1.0497) += (0,0.0102) -= (0,0.0111)};
+\addplot+[mark size=1.2pt] coordinates {(0,1) (0.25,1.0322) += (0,0.0064) -= (0,0.0061) (0.5,1.0434) += (0,0.0075) -= (0,0.0090) (0.75,1.0453) += (0,0.0088) -= (0,0.0102) (1,1.0540) += (0,0.0128) -= (0,0.0112)};
+\addplot+[mark size=1.2pt,thick] coordinates {(0,1) (0.25,1.0066) += (0,0.0032) -= (0,0.0038) (0.5,1.0171) += (0,0.0068) -= (0,0.0097) (0.75,1.0239) += (0,0.0108) -= (0,0.0177) (1,1.0335) += (0,0.0072) -= (0,0.0071)};
+\legend{FR-FCFS,Core-first,DMA-first,BLISS,\name{}}
+\end{axis}
+\end{tikzpicture}
+\caption{Training slowdown versus overlap ratio at 10\,GbE (geometric mean over four workloads; bars: min/max of three runs; lower is better).}
+\label{fig:results}
+\end{figure}
+
+\section{Conclusion and Ongoing Work}
+In asynchronous FL, network and training traffic overlap at the memory controller. \name{} treats network buffer occupancy as the slack of I/O traffic and gives DMA requests priority only when that slack runs out: it matches the training slowdown of core-first priority while losing no packets. We are extending the evaluation to the aggregator, where many concurrent uploads overlap with aggregation, and to setting the thresholds adaptively from the measured link rate.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+\end{document}

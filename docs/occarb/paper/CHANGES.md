@@ -1,0 +1,45 @@
+# Paper 3 (OCCARB): changes from the submitted draft
+
+Files:
+- `paper3_async_io_core_arbitration.tex` / `.bbl`: the filled-in paper.
+- `original_paper3.tex` / `.bbl`: the draft as uploaded.
+
+All numbers come from the Step 10 sweep (624 runs, 0 failures), analysed by `simulator/occarb/step11/analyze.sh`.
+See `docs/occarb/PROGRESS.md` → "RESULTS".
+
+## Placeholders filled (10 GbE, ρ = 1, 256 kB buffers; S = geometric mean over 4 workloads, mean of 3 runs)
+| placeholder | value | source |
+|---|---|---|
+| [A]  FR-FCFS slowdown | 1.046× | E1 |
+| [A'] DMA-first slowdown | 1.050× | E1 |
+| [D]  Core-first slowdown | 1.034× | E1 |
+| [L%] Core-first loss | 0.008% (0.33% TX underruns); 0.24% at 32 kB | E1, E3 |
+| [B]  OCCARB slowdown | 1.034× | E1 |
+| [C%] OCCARB loss | 0% (also 0 underruns, at every buffer size) | E1, E3 |
+| [U%] time in URGENT | 0.04% | E1 |
+| [x], [y] best thresholds | 0.25, 0.75 | E4 |
+| [range] | 0.25–0.75 of the buffer (2-bit levels) | E4 |
+| [S] buffer | 256 kB RX + TX (32 kB–1 MB swept) | E1/E3 |
+| Table II [4] [1] [64] | 4 cores, 1 channel, 64-entry queues | simulated system |
+| Fig. 2 | real data, 5 policies (BLISS added), min/max error bars, y-axis 1.00–1.07 | E1 |
+
+The abstract also reports 25 GbE (1.169× → 1.127×, 0 loss) from E2.
+
+## Text changes (and why)
+1. **Workloads:** "ResNet-18, MobileNetV2" → MLP, RNN, LSTM, GRU training (the user's decision;
+   own C++/OpenMP kernels because Python and frameworks can't run under Pin 2.14). The ResNet
+   citation was removed from the text and from the .bbl.
+2. **Methodology additions:**
+   - Ramulator runs at the DRAM clock (DAMOV-SIM's default runs it at the core clock, 2× too fast; Step 5a).
+   - NIC model details: full duplex; 256 kB RX + TX; 1500 B packets with tail drop; 64 B DMA, 64 outstanding per direction; underruns.
+   - Workload sizes; one simulated training iteration after a warm-up.
+   - BLISS treats the NIC as one more source.
+   - Metrics: geometric mean, 3 runs with min/max bars, link underruns.
+3. **Results paragraph:** adds BLISS, the 32 kB loss, 25 GbE, and per-workload notes (LSTM/RNN gains;
+   GRU barely affected; MLP differences not significant because of run-to-run variation).
+4. **Conclusion:** one clause stating the main finding (matches core-first slowdown, no loss).
+
+## Claims deliberately NOT made (not supported by the data)
+- "OCCARB is faster than Core-first". The difference (1.0335 vs 1.0343) is within the ~0.5%
+  cross-batch noise.
+- Per-model gains for the MLP. Its run-to-run spread is several percent.

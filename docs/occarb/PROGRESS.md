@@ -42,8 +42,8 @@ Simulator code/config changes are tracked separately in
 | 6 | Static baselines: Core-first, DMA-first | ✅ done |
 | 7 | OCCARB scheduler (3 modes + hysteresis) | ✅ done |
 | 8 | BLISS baseline | ✅ done |
-| 9 | Workloads: DNN / RNN / LSTM / GRU (+ ResNet-18 / MobileNetV2) training | ⏳ planning |
-| 10 | Experiment sweep scripts | ☐ |
+| 9 | Workloads: DNN / RNN / LSTM / GRU training (own C++) | ✅ done |
+| 10 | Experiment sweep scripts | ⏭ next |
 | 11 | Analysis, Fig. 2, fill placeholders | ☐ |
 
 ### Step details and verification checks
@@ -788,3 +788,23 @@ Simulator code/config changes are tracked separately in
   - 9d: 1 core per model, ROI = 1 iteration; cycles, instructions, DRAM GB/s, row-hit rate.
   - 9e: 4 cores per model × 2 repeats (spread).
 - Run 1: _(pending)_
+- Run 1 (user): **all PASS**. Build OK; 8/8 native tests (identical numbers to the pre-check); SSE-only; footprints > L3.
+  - ZSim, ROI = 1 training iteration, no NIC, Table II system:
+
+    | model | 1 core: cycles / instrs / DRAM GB/s / row-hit | 4 cores (2 runs): cycles | 4c DRAM GB/s | 4c spread |
+    |---|---|---|---|---|
+    | DNN  | 266.7M / 470M / 1.68 / 0.91 | 83.2M, 82.6M   | 5.38, 5.41 | 0.70% |
+    | RNN  | 436.4M / 831M / 0.73 / 0.87 | 121.5M, 123.3M | 2.63, 2.59 | 1.53% |
+    | LSTM | 466.2M / 922M / 0.82 / 0.95 | 133.0M, 134.2M | 2.89, 2.86 | 0.87% |
+    | GRU  | 319.9M / 690M / 0.28 / 0.91 | 83.1M, 83.4M   | 1.06, 1.04 | 0.33% |
+
+  - **Run-to-run spread is ≤ 1.5% on 4 cores**, vs ~15% for STREAM ×4. Fixed-work ROIs and
+    compute-heavy kernels remove most of the stream-alignment chaos. 3 repeats per point are enough.
+  - 4-core speedup over 1 core: DNN 3.2×, RNN 3.6×, LSTM 3.5×, GRU 3.8×. IPC per core ≈ 1.4–1.9.
+  - **Memory intensity is moderate**: 1–5.4 GB/s of the 19.2 GB/s peak (DNN highest; GRU lowest,
+    since its 9 MB footprint is barely above the 8 MB L3).
+    - NIC demand is 1.25 GB/s per direction at 10 GbE and 3.125 GB/s at 25 GbE, comparable to or
+      larger than the cores' own demand. DMA interference should therefore be visible, but core
+      slowdowns will likely be smaller than with STREAM.
+    - For the paper this is realistic: FL clients training small-batch models.
+- **Step 9: DONE.**

@@ -133,3 +133,5 @@ new geomeans, separator at 4.5).
 ## v7 (2026-11-29): `main_v7.tex` = v6 + "Sensitivity and QoS" paragraph (T_max sweep, 136x starvation bound, egress mixed-traffic -87% turnarounds / -4.9%) + "(34% of the MLP's requests)". Page 2 full, all references on page 3 (verified).
 
 ## v8 (2026-11-29): `main_v8.tex` = v6 with the results paragraph split into 3 paragraphs and explained (no new numbers) + one-sentence summary in the conclusion (numbers already in abstract/Cost). Page 2 full, references on page 3 (verified). v7 (new results) not used.
+
+## v9 (2026-11-29): `main_v9.tex` = v8 + Table III with all four schedulers (train time + avg read latency, from flsum single runs) + energy sentence clarified ("lower than under FR-FCFS"); conclusion summary sentence removed to stay at 2 pages. Refs on page 3 (verified).

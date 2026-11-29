@@ -41,8 +41,8 @@ Simulator code/config changes are tracked separately in
 | 5b | Integrate NIC injector at the ZSim–Ramulator boundary | ✅ done |
 | 6 | Static baselines: Core-first, DMA-first | ✅ done |
 | 7 | OCCARB scheduler (3 modes + hysteresis) | ✅ done |
-| 8 | BLISS baseline | ⏭ next |
-| 9 | Workloads: ResNet-18 / MobileNetV2 training ROI | ☐ |
+| 8 | BLISS baseline | ✅ done |
+| 9 | Workloads: DNN / RNN / LSTM / GRU (+ ResNet-18 / MobileNetV2) training | ⏳ planning |
 | 10 | Experiment sweep scripts | ☐ |
 | 11 | Analysis, Fig. 2, fill placeholders | ☐ |
 
@@ -736,3 +736,21 @@ Simulator code/config changes are tracked separately in
       around 26.6M. The 0.5% cross-build tolerance was too tight for the layout effect.
     - The Step 1 regression exists to catch gross breakage, so its tolerance is widened to **2%** in the
       Step 7 and Step 8 check scripts. Policy comparisons never mix builds.
+- **Stress, BLISS row** (`stress_bliss.sh 3 256`; same configuration as the Step 7 table, separate batch,
+  T_alone = 23.55M):
+
+  | policy | S mean [min, max] | RX loss | TX underruns (3 runs) | blacklistings/run |
+  |---|---|---|---|---|
+  | BLISS | 1.5644 [1.5179, 1.5988] | **12.54%** | **76,042** | 6,421 |
+
+  - BLISS gets the lowest core slowdown of all policies, **by starving the NIC**: 12.5% of RX packets
+    are dropped and the upload link idles in 76k packet slots (vs OCCARB: 0 loss, 0 underruns).
+    BLISS sees the NIC's long DMA streaks as an "interfering thread" and blacklists it, which is
+    exactly the failure mode the paper attributes to application-aware schedulers that don't model I/O.
+  - Caveat: T_alone here (23.55M) differs from the Step 7 batch (22.63M), which is the 4-core noise.
+    For the paper, all policies must come from one batch (Step 10 sweep).
+- **Step 8: DONE.** All baselines from the paper (FR-FCFS, Core-first, DMA-first, BLISS) and OCCARB are implemented.
+
+### Step 9: Workloads (planning)
+- The user has no workloads besides STREAM and wants **DNN, RNN, LSTM, GRU** training workloads (in addition to,
+  or instead of, the paper's ResNet-18 / MobileNetV2).

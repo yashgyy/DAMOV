@@ -880,3 +880,73 @@ Simulator code/config changes are tracked separately in
   - Fixed during testing: the CSV header got sorted into the data (it showed up as a fake model);
     y-axis labels now have 3 decimals.
   - **The synthetic data was deleted afterwards.** No synthetic numbers are in the repository.
+- **Sweep complete: 624/624 runs, 0 failures** (`collect.sh`); 208 aggregated configurations.
+
+## RESULTS (real data, Step 10 sweep, analysed by `occarb/step11/analyze.sh`)
+Setup: 4 cores, Table II system, ROI = 1 training iteration, 3 repeats. S = cycles / T_alone(model).
+S is the geometric mean over DNN, GRU, LSTM, RNN; loss and underruns are means.
+
+**Headline (10 GbE, ρ = 1, S = 256 KB):**
+
+| policy | S | NIC-induced slowdown | RX loss | TX underruns |
+|---|---|---|---|---|
+| FR-FCFS   | 1.0460 | 4.60% | 0 | 0 |
+| DMA-first | 1.0497 | 4.97% | 0 | 0 |
+| BLISS     | 1.0540 | 5.40% | 0 | 0 |
+| Core-first| 1.0343 | 3.43% | 0.008% | 0.328% |
+| **OCCARB**| **1.0335** | **3.35%** | **0** | **0** |
+
+- OCCARB: URGENT 0.040% of the time.
+- **OCCARB removes 27% of the slowdown FR-FCFS suffers** (4.60% → 3.35%). It **matches Core-first's
+  slowdown without any loss or underruns**; Core-first starves the upload (0.33% underruns) and drops packets.
+
+**Per model (10 GbE, ρ = 1, 256 KB), S:**
+
+| model | FR-FCFS | Core-first | DMA-first | BLISS | OCCARB |
+|---|---|---|---|---|---|
+| DNN  | 1.0654 | 1.0778 (1.23% underruns) | 1.0855 | 1.0736 | 1.0657 |
+| GRU  | 1.0167 | 1.0147 | 1.0178 | 1.0189 | 1.0144 |
+| LSTM | 1.0629 | 1.0255 | 1.0566 | 1.0565 | 1.0288 |
+| RNN  | 1.0397 | 1.0206 | 1.0399 | 1.0680 | 1.0257 |
+
+- Gains are largest for the recurrent models (LSTM −54%, RNN −35% of the NIC-induced slowdown vs FR-FCFS).
+- GRU is barely affected by the NIC (≈1.5%): its 9 MB footprint is mostly cache-resident.
+- **DNN shows no gain over FR-FCFS** (1.0657 vs 1.0654), and Core-first is *worse* than FR-FCFS there.
+  DNN also has the largest run-to-run spread (E3: ±2–3%). To investigate before claiming per-model
+  results: DNN is write-heavy (large gradient tensors), and prioritising cores may delay the write drain.
+
+**Link rate (ρ = 1, 256 KB), S | RX loss%:**
+
+| link | FR-FCFS | Core-first | DMA-first | BLISS | OCCARB |
+|---|---|---|---|---|---|
+| 1 GbE  | 1.0113 | 1.0091 | 1.0061 | 1.0399 | 1.0099 |
+| 10 GbE | 1.0460 | 1.0343 / 0.008% | 1.0497 | 1.0540 | 1.0335 / 0 |
+| 25 GbE | 1.1690 | 1.1247 / 0.102% | 1.1686 | 1.1235 | 1.1268 / 0 |
+
+- At 25 GbE, **OCCARB cuts FR-FCFS's 16.9% slowdown to 12.7% (−25%) with zero loss**. Core-first gets
+  the same slowdown but loses 0.10% of packets.
+- At 1 GbE, all policies except BLISS are within ~1% (DMA is small). BLISS's 4% is anomalous: it
+  blacklists the cores.
+
+**Buffer size (10 GbE, ρ = 1), S | loss% | underrun%:**
+
+| buffer | Core-first | OCCARB | FR-FCFS |
+|---|---|---|---|
+| 32 KB   | 1.0297 \| 0.241 \| 0.653 | 1.0326 \| 0 \| 0 | 1.0465 |
+| 64 KB   | 1.0258 \| 0.021 \| 0.123 | 1.0302 \| 0 \| 0 | 1.0460 |
+| 256 KB  | 1.0343 \| 0.008 \| 0.328 | 1.0335 \| 0 \| 0 | 1.0460 |
+| 1024 KB | 1.0338 \| 0     \| 0.120 | 1.0250 \| 0 \| 0 | 1.0419 |
+
+- **Core-first's loss grows as the buffer shrinks** (0.24% at 32 KB); OCCARB never loses or underruns.
+- OCCARB's URGENT residency grows with the buffer (0.004% at 32 KB → 0.19% at 1024 KB). A larger S
+  quantises o more coarsely in time, so URGENT bursts last longer.
+
+**Thresholds (E4):** the best pair is θlo = 0.25, θhi = 0.75 (S = 1.0278, 0 loss), the default.
+- Noise note: E4's (0.25, 0.75) is the same configuration as E1's, measured in a separate batch:
+  1.0278 vs 1.0335. **Cross-batch noise is ≈0.5%** in S.
+- So at 10 GbE: OCCARB vs FR-FCFS (1.25 points) is ~2× the noise; OCCARB vs Core-first (0.08 points)
+  is within the noise. At 25 GbE (4.2 points) the gain is robust.
+
+**Honest summary for the paper:** OCCARB never loses packets or starves the upload. It achieves
+Core-first's (lowest) slowdown, and reduces FR-FCFS's NIC-induced slowdown by about 25–27% at
+10–25 GbE. The gains concentrate in the RNN/LSTM workloads; DNN shows no gain and needs investigation.

@@ -400,6 +400,44 @@ Paper edits = the 6 CNN edits (main_2p_cnn.tex, verified 2 pages).
 - Improvement options discussed: repeat-run means, per-phase/turnaround/P99 table (data available), co-runner
   experiment (phase hint's clearest value), Adam-optimizer variant (more write-heavy training).
 
+### Paper revision before the deadline  (2026-11-29 – 2026-11-30)
+Details of every version in `paper/CHANGES.md` (v6–v9) and in the git history of `paper/`. Summary:
+- **References on page 3:** DATE allows 2 pages of content + references on a 3rd page. "C. Cost" subsection and the
+  fuller Table I wording restored; uncited ResNet entry must be removed from the `.bbl` (`refs_full.bbl` = original
+  minus ResNet; `refs_short.bbl` = abbreviated style).
+- **Results text** split into three paragraphs (where the time goes / baselines / energy), no new numbers.
+  Energy sentence made explicit: "DRAM energy per round … is 0.4 % lower than under FR-FCFS".
+- **Table III = training phase under all four schedulers** (from `flsum.sh fl_<m> _10g "FRFCFS FRFCFS_Cap BLISS
+  PhaSched_final"`, single runs):
+
+  | Client | Train time (M cyc) FR-FCFS / Cap / BLISS / PhaSched | Avg read latency (DRAM clk) same order |
+  |---|---|---|
+  | MLP | 442.0 / 446.2 / 458.2 / **435.9** | 129.5 / 146.2 / 137.2 / **127.0** |
+  | CNN | 1260.1 / 1272.1 / 1270.0 / **1258.5** | **62.4** / 68.1 / 63.5 / 62.5 |
+  | LSTM | 703.6 / 712.7 / 706.7 / **702.4** | 68.0 / 79.0 / 68.1 / **67.8** |
+  | GRU | 477.3 / 482.2 / 479.7 / **476.5** | 67.2 / 77.7 / 67.4 / **65.3** |
+
+- **CNN 62.5 correction:** a draft had changed the CNN PhaSched latency to 62.2 (bold); the measured value is 62.5
+  (FR-FCFS 62.4 is lowest). Corrected to 62.5, bold moved to FR-FCFS.
+- **Guide's comment** ("FCFS is mentioned, some benchmark has 20 % gain — particular mention about FCFS; read the
+  paper and fix unknowns"). Interpretation and fixes:
+  1. FCFS was listed as a baseline but missing from Fig. 2 → **FCFS bars added** (hatched, full height; y-axis
+     0.97–1.12, ticks 0.98/1.02/1.06/1.10, figure 3.8–4.0 cm; explicit colours so the other series keep theirs;
+     `patterns` tikz library). FCFS / FR-FCFS: MLP 1.0566, CNN 1.0752, LSTM 1.1077, GRU 1.0647, geomean 1.0759.
+  2. Specific FCFS sentence: "FCFS, which ignores row hits, lengthens the round by 7.6 % on average (up to 10.8 %,
+     LSTM) and doubles the MLP's average training read latency" (FCFS 261 vs FR-FCFS 129.5 DRAM clk).
+  3. The only "20 %" in the paper is the MLP median read latency → now "(75 to 60 DRAM cycles)" so it is not read
+     as a 20 % speed-up. No 20 % round-time gain exists anywhere (max vs FCFS: 9.9 %, LSTM). ≥20 % gains exist only
+     in latency: MLP median −20 % vs FR-FCFS, −30 % vs BLISS (86 → 60); MLP average −51 % vs FCFS (261 → 127.0).
+  4. Unknown terms defined on first use: network interface card (NIC), direct memory access (DMA), first-ready,
+     first-come-first-served (FR-FCFS); "P99" → "99th-percentile"; abstract final period; "−1.1 %" as a math minus.
+  5. To fit 2 pages: BLISS clause shortened to "…so thread-level fairness brings no benefit."
+- Caption option (not applied, paper already final): "Round time of each client divided by its round time under
+  FR-FCFS, so FR-FCFS is 1.00 for every client". Submitted caption "normalised to FR-FCFS" is standard and clear.
+- Final versions in the repo: `paper/main_user_v10.tex` (long version, Table III, full guide edits),
+  `paper/main_sub_fix2.tex` / `main_sub_fix3.tex` (short version with refs_short), `paper/main_user_v11.tex`
+  (+ explicit caption). Repeat-run statistics experiment: not logged yet (user's request).
+
 ## 5b. Paper claims vs evidence (status 2026-11-25, ubench only — real FL workloads not yet run)
 
 | # | Paper claim | Status | Evidence |

@@ -1266,3 +1266,396 @@ Run-to-run noise of the 4-thread FL runs is up to ~1.1 % (identical-config DNN r
 over ≥ 3 runs. New repeats `_r2`, `_r3` for FRFCFS, FRFCFS_Cap, BLISS, PhaSched_v2 × MLP/LSTM/GRU (24 runs);
 existing `_rep` runs count as extra repeats. Summary: `phasched/scripts/flmean.sh <dnn|lstm|gru>` → runs, mean/min/max
 round, mean TRAIN read latency, mean normalised to FR-FCFS mean.
+
+
+---
+
+## Step 10 — EGRESS cap fix (v2) + phase-agnostic control  (2026-11-28)
+Two new PhaSched variants: `PhaSched_v2` (= PhaSched_final with EGRESS cap unlimited, exactly as the paper text says)
+and `PhaSched_agnostic` (no phase information: FR-FCFS + the T_max write-age rule in every phase).
+
+### 10.1 Code: an "agnostic" switch
+**a) `/DAMOV/simulator/ramulator/Controller.h`**
+- Below `long train_mode = 0;`:
+  ```cpp
+    long agnostic = 0;         // PhaSched control: 1 = ignore the phase hint (FR-FCFS + T_max guard always)
+  ```
+- Constructor, below the `phasched_train_mode` line:
+  ```cpp
+        if (configs["phasched_agnostic"] != "") agnostic = stol(configs["phasched_agnostic"]);
+  ```
+- PhaSched printf:
+  ```cpp
+        if (sched == "PhaSched") printf("[PHASCHED] tmax=%ld egress_cap=%ld train_mode=%ld agnostic=%ld\n", tmax, egress_cap, train_mode, agnostic);
+  ```
+- First line inside `long phase_cap() {`:
+  ```cpp
+        if (agnostic) return scheduler->cap;
+  ```
+- First line inside `void update_write_mode() {` (local variable shadows the member on purpose):
+  ```cpp
+        int phase = (agnostic && scheduler->type == Scheduler<T>::Type::PhaSched) ? 2 : this->phase;  // agnostic: treat every phase like TRAIN
+  ```
+
+**b) `/DAMOV/simulator/ramulator/Scheduler.h`**, `get_head`: change
+```cpp
+      if (type == Type::PhaSched && this->ctrl->phase != 0 && q.size() &&
+```
+to
+```cpp
+      if (type == Type::PhaSched && (this->ctrl->phase != 0 || this->ctrl->agnostic) && q.size() &&
+```
+
+**c) `/DAMOV/simulator/ramulator/HMC_Controller.h`**, next to the Step 4 stubs: `long agnostic = 0;`
+
+### 10.2 Rebuild
+```bash
+cd /DAMOV/simulator/ramulator && make clean && make libramulator.so
+```
+```bash
+cd /DAMOV/simulator && sh scripts/compile.sh z
+```
+
+### 10.3 Configs
+```bash
+cd /DAMOV/phasched/configs/ramulator
+sed 's/phasched_egress_cap = 64/phasched_egress_cap = 1000000/' DDR4-PhaSched_final.cfg > DDR4-PhaSched_v2.cfg
+cp DDR4-PhaSched_v2.cfg DDR4-PhaSched_agnostic.cfg && echo " phasched_agnostic = 1" >> DDR4-PhaSched_agnostic.cfg
+cd /DAMOV/phasched/configs/zsim
+# DNN had no PhaSched_final config (results were copied from t1_capinf) -> create it first
+sed -e "s#DDR4-PhaSched_t1_capinf.cfg#DDR4-PhaSched_final.cfg#" -e "s#fl_dnn_PhaSched_t1_capinf_10g\"#fl_dnn_PhaSched_final_10g\"#" fl_dnn_PhaSched_t1_capinf_10g.cfg > fl_dnn_PhaSched_final_10g.cfg
+for m in dnn lstm gru; do for v in v2 agnostic; do
+  sed -e "s#DDR4-PhaSched_final.cfg#DDR4-PhaSched_$v.cfg#" -e "s#fl_${m}_PhaSched_final_10g\"#fl_${m}_PhaSched_${v}_10g\"#" fl_${m}_PhaSched_final_10g.cfg > fl_${m}_PhaSched_${v}_10g.cfg
+done; done
+chown -R 1037:1041 /DAMOV/phasched
+```
+
+### 10.4 Run (6 runs, 4 in parallel) and compare
+```bash
+cd /DAMOV/simulator
+nohup sh -c 'for m in dnn lstm gru; do for v in v2 agnostic; do echo fl_${m}_PhaSched_${v}_10g; done; done | xargs -P 4 -I{} sh -c "./build/opt/zsim ../phasched/configs/zsim/{}.cfg > ../phasched/results/{}.log 2>&1"' > /DAMOV/phasched/results/step10.log 2>&1 &
+```
+```bash
+cd /DAMOV/phasched/results
+for m in dnn lstm gru; do echo "== $m"; ../scripts/flsum.sh fl_$m _10g "FRFCFS PhaSched_final PhaSched_v2 PhaSched_agnostic"; done
+```
+
+### ✅ Checks
+- Logs: `[PHASCHED] tmax=2000 egress_cap=1000000 train_mode=1 agnostic=0` (v2) / `agnostic=1` (agnostic).
+
+### Step 10 result
+Agnostic ≈ v2 (within 0.02 %) → the training gain comes from the T_max write-age rule, not from the phase hint.
+v2 vs final differ by up to 0.09 % although only the link-bound EGRESS cap changed → noise. Details in PROGRESS_LOG.
+
+## Step 10b — Identical-config repeats (measure noise)
+```bash
+cd /DAMOV/phasched/configs/zsim
+sed -e "s#fl_dnn_FRFCFS_10g\"#fl_dnn_FRFCFS_rep_10g\"#" fl_dnn_FRFCFS_10g.cfg > fl_dnn_FRFCFS_rep_10g.cfg
+sed -e "s#fl_gru_FRFCFS_10g\"#fl_gru_FRFCFS_rep_10g\"#" fl_gru_FRFCFS_10g.cfg > fl_gru_FRFCFS_rep_10g.cfg
+cd /DAMOV/simulator
+for c in fl_dnn_FRFCFS_rep_10g fl_gru_FRFCFS_rep_10g; do ./build/opt/zsim ../phasched/configs/zsim/$c.cfg > ../phasched/results/$c.log 2>&1 & done; wait
+cd /DAMOV/phasched/results && ../scripts/flsum.sh fl_dnn _10g "FRFCFS FRFCFS_rep"
+```
+Result: DNN 539.01 vs 533.12 M cycles (−1.1 %), GRU −0.1 % → 4-thread runs vary by up to ~1.1 % → Step 11 / 13.
+
+---
+
+## Step 12 — CNN client
+conv3×3(3→64)+ReLU+pool2 → conv3×3(64→128)+ReLU+pool2 → FC(8192→1024)+ReLU → FC(1024→10); 32×32×3 synthetic
+images, NHWC, im2col + the existing dense kernels. 8,475,530 params = 32.3 MB; batch 16; K = 2.
+
+### 12.1 `/DAMOV/phasched/workloads/fl_clients.cpp`
+**a)** Below `    long hidden = 512, seq = 16;              // rnn`:
+```cpp
+    long img = 32, c1 = 64, c2 = 128, fc = 1024;  // cnn
+```
+**b)** Below `        else if (k == "seq")     a.seq = atol(v.c_str());`:
+```cpp
+        else if (k == "img")     a.img = atol(v.c_str());
+        else if (k == "c1")      a.c1 = atol(v.c_str());
+        else if (k == "c2")      a.c2 = atol(v.c_str());
+        else if (k == "fc")      a.fc = atol(v.c_str());
+```
+**c)** Below `    else if (a.model == "gru")    m = new RNN(false);`:
+```cpp
+    else if (a.model == "cnn")    m = new CNN();
+```
+**d) Gradient-check fix** (affects only `check=2`): replace
+```cpp
+            float ga = m->G[p], w = m->W[p], e = 1e-2f;
+```
+with
+```cpp
+            m->step(0);                                 // gradient at the unperturbed point
+            float ga = m->G[p], w = m->W[p], e = 1e-3f;
+```
+**e)** Directly above `// ------------------------------------------------------------------ main`, paste:
+```cpp
+// ------------------------------------------------------------------ CNN
+// conv3x3(3->c1)+ReLU+maxpool2 -> conv3x3(c1->c2)+ReLU+maxpool2 -> FC(fc)+ReLU -> FC(classes)
+// NHWC layout; convolution = im2col + the dense kernels above (rows = B*H*W).
+struct CNN : Model {
+    int B, S, C1, C2, F, C; long N; float lr;
+    float *X; int *lab;
+    float *Wc1, *bc1, *Wc2, *bc2, *Wf1, *bf1, *Wf2, *bf2, *Gc1, *gbc1, *Gc2, *gbc2, *Gf1, *gbf1, *Gf2, *gbf2;
+    float *col1, *A1, *P1, *col2, *A2, *P2, *H, *O, *dO, *dH, *dP2, *dA2, *dcol2, *dP1, *dA1;
+    int *arg1, *arg2;
+    static void im2col(const float* in, int B, int S, int Cin, float* col) {
+        #pragma omp parallel for schedule(static)
+        for (long r = 0; r < (long)B * S * S; r++) {
+            int b = (int)(r / (S * S)), y = (int)(r / S % S), x = (int)(r % S);
+            float* c = col + r * 9 * Cin;
+            for (int ky = 0; ky < 3; ky++) for (int kx = 0; kx < 3; kx++) {
+                int yy = y + ky - 1, xx = x + kx - 1;
+                float* d = c + (ky * 3 + kx) * Cin;
+                if (yy < 0 || yy >= S || xx < 0 || xx >= S) memset(d, 0, sizeof(float) * Cin);
+                else memcpy(d, in + (((size_t)b * S + yy) * S + xx) * Cin, sizeof(float) * Cin);
+            }
+        }
+    }
+    static void col2im(const float* col, int B, int S, int Cin, float* in) {   // in = sum of col contributions
+        memset(in, 0, sizeof(float) * (size_t)B * S * S * Cin);
+        for (long r = 0; r < (long)B * S * S; r++) {
+            int b = (int)(r / (S * S)), y = (int)(r / S % S), x = (int)(r % S);
+            const float* c = col + r * 9 * Cin;
+            for (int ky = 0; ky < 3; ky++) for (int kx = 0; kx < 3; kx++) {
+                int yy = y + ky - 1, xx = x + kx - 1;
+                if (yy < 0 || yy >= S || xx < 0 || xx >= S) continue;
+                float* d = in + (((size_t)b * S + yy) * S + xx) * Cin; const float* s = c + (ky * 3 + kx) * Cin;
+                for (int k = 0; k < Cin; k++) d[k] += s[k];
+            }
+        }
+    }
+    static void relu(float* a, long n) { for (long i = 0; i < n; i++) a[i] = a[i] > 0 ? a[i] : 0; }
+    static void pool(const float* in, int B, int S, int Cc, float* out, int* arg) {   // 2x2 max, NHWC
+        int T = S / 2;
+        #pragma omp parallel for schedule(static)
+        for (long o = 0; o < (long)B * T * T; o++) {
+            int b = (int)(o / (T * T)), y = (int)(o / T % T), x = (int)(o % T);
+            for (int c = 0; c < Cc; c++) {
+                float best = -1e30f; int bi = 0;
+                for (int dy = 0; dy < 2; dy++) for (int dx = 0; dx < 2; dx++) {
+                    int idx = (int)((((size_t)b * S + 2 * y + dy) * S + 2 * x + dx) * Cc + c);
+                    if (in[idx] > best) { best = in[idx]; bi = idx; }
+                }
+                out[o * Cc + c] = best; arg[o * Cc + c] = bi;
+            }
+        }
+    }
+    void init(const Args& a) {
+        B = a.batch ? a.batch : 16; S = (int)a.img; C1 = (int)a.c1; C2 = (int)a.c2; F = (int)a.fc; C = (int)a.classes; lr = a.lr;
+        long in = (long)S * S * 3; N = (a.data_mb << 20) / (in * 4); if (N < B) N = B;
+        X = falloc((size_t)N * in); fill_rand(X, (size_t)N * in, 1.f, 21);
+        lab = (int*)malloc(sizeof(int) * N); uint64_t s = 55; for (long n = 0; n < N; n++) lab[n] = (int)(xs64(s) % C);
+        data_bytes = (size_t)N * in * 4;
+        long flat = (long)(S / 4) * (S / 4) * C2;
+        size_t o[9]; o[0] = 0; o[1] = o[0] + (size_t)C1 * 27; o[2] = o[1] + C1; o[3] = o[2] + (size_t)C2 * 9 * C1; o[4] = o[3] + C2;
+        o[5] = o[4] + (size_t)F * flat; o[6] = o[5] + F; o[7] = o[6] + (size_t)C * F; o[8] = o[7] + C;
+        P = o[8]; W = falloc(P); G = falloc(P); fill_rand(W, P, 0.05f, 23); zero(G, P);
+        Wc1 = W + o[0]; bc1 = W + o[1]; Wc2 = W + o[2]; bc2 = W + o[3]; Wf1 = W + o[4]; bf1 = W + o[5]; Wf2 = W + o[6]; bf2 = W + o[7];
+        Gc1 = G + o[0]; gbc1 = G + o[1]; Gc2 = G + o[2]; gbc2 = G + o[3]; Gf1 = G + o[4]; gbf1 = G + o[5]; Gf2 = G + o[6]; gbf2 = G + o[7];
+        long r1 = (long)B * S * S, r2 = (long)B * (S / 2) * (S / 2);
+        col1 = falloc((size_t)r1 * 27); A1 = falloc((size_t)r1 * C1); P1 = falloc((size_t)r2 * C1); arg1 = (int*)malloc(sizeof(int) * r2 * C1);
+        col2 = falloc((size_t)r2 * 9 * C1); A2 = falloc((size_t)r2 * C2); P2 = falloc((size_t)B * flat); arg2 = (int*)malloc(sizeof(int) * B * flat);
+        H = falloc((size_t)B * F); O = falloc((size_t)B * C); dO = falloc((size_t)B * C); dH = falloc((size_t)B * F);
+        dP2 = falloc((size_t)B * flat); dA2 = falloc((size_t)r2 * C2); dcol2 = falloc((size_t)r2 * 9 * C1); dP1 = falloc((size_t)r2 * C1);
+        dA1 = falloc((size_t)r1 * C1);
+    }
+    double step(long k) {
+        long s0 = (k * B) % (N - B + 1);
+        const float* x = X + (size_t)s0 * S * S * 3;
+        int S2 = S / 2; long r1 = (long)B * S * S, r2 = (long)B * S2 * S2, flat = (long)(S / 4) * (S / 4) * C2;
+        zero(G, P);
+        im2col(x, B, S, 3, col1);  lin_fwd(col1, (int)r1, 27, Wc1, bc1, C1, A1, false); relu(A1, r1 * C1); pool(A1, B, S, C1, P1, arg1);
+        im2col(P1, B, S2, C1, col2); lin_fwd(col2, (int)r2, 9 * C1, Wc2, bc2, C2, A2, false); relu(A2, r2 * C2); pool(A2, B, S2, C2, P2, arg2);
+        lin_fwd(P2, B, (int)flat, Wf1, bf1, F, H, false); relu(H, (long)B * F);
+        lin_fwd(H, B, F, Wf2, bf2, C, O, false);
+        double loss = softmax_ce(O, lab + s0, B, C, dO);
+        lin_bwd_w(dO, B, C, H, F, Gf2, gbf2);
+        lin_bwd_data(dO, B, C, Wf2, F, dH, false); for (long j = 0; j < (long)B * F; j++) if (H[j] <= 0) dH[j] = 0;
+        lin_bwd_w(dH, B, F, P2, (int)flat, Gf1, gbf1);
+        lin_bwd_data(dH, B, F, Wf1, (int)flat, dP2, false);
+        memset(dA2, 0, sizeof(float) * r2 * C2);
+        for (long j = 0; j < (long)B * flat; j++) dA2[arg2[j]] += dP2[j];
+        for (long j = 0; j < r2 * C2; j++) if (A2[j] <= 0) dA2[j] = 0;
+        lin_bwd_w(dA2, (int)r2, C2, col2, 9 * C1, Gc2, gbc2);
+        lin_bwd_data(dA2, (int)r2, C2, Wc2, 9 * C1, dcol2, false);
+        col2im(dcol2, B, S2, C1, dP1);
+        memset(dA1, 0, sizeof(float) * r1 * C1);
+        for (long j = 0; j < r2 * C1; j++) dA1[arg1[j]] += dP1[j];
+        for (long j = 0; j < r1 * C1; j++) if (A1[j] <= 0) dA1[j] = 0;
+        lin_bwd_w(dA1, (int)r1, C1, col1, 27, Gc1, gbc1);
+        sgd(W, G, P, lr);
+        return loss;
+    }
+};
+```
+
+### 12.2 Build + native checks
+```bash
+cd /DAMOV/phasched/workloads && g++ -O3 -std=c++11 -fopenmp -I../include -I../../simulator/misc/hooks fl_clients.cpp -o fl_client
+./fl_client model=cnn check=1 lr=0.05 data_mb=16 img=16 c1=8 c2=16 fc=64 | tail -3       # loss decreases
+./fl_client model=cnn check=2 lr=0 threads=1 data_mb=1 img=8 c1=4 c2=6 fc=8 batch=2 | tail -6   # analytic ≈ numeric
+./fl_client model=cnn steps=2 | grep -E "params|round"                                    # params=8475530 model_MB=32.3
+```
+
+### 12.3 Configs + runs
+```bash
+cd /DAMOV/phasched/configs/zsim
+for s in FCFS FRFCFS FRFCFS_Cap BLISS PhaSched_final; do
+  sed -e "s#model=dnn rounds=1 steps=2#model=cnn rounds=1 steps=2#" -e "s#fl_dnn_${s}_10g\"#fl_cnn_${s}_10g\"#" fl_dnn_${s}_10g.cfg > fl_cnn_${s}_10g.cfg
+done
+chown -R 1037:1041 /DAMOV/phasched
+cd /DAMOV/simulator
+nohup sh -c 'for s in FCFS FRFCFS FRFCFS_Cap BLISS PhaSched_final; do echo fl_cnn_${s}_10g; done | xargs -P 4 -I{} sh -c "./build/opt/zsim ../phasched/configs/zsim/{}.cfg > ../phasched/results/{}.log 2>&1"' > /DAMOV/phasched/results/step12.log 2>&1 &
+```
+
+### 12.4 Results + DRAM command counts (for the energy estimate)
+```bash
+cd /DAMOV/phasched/results && ../scripts/flsum.sh fl_cnn _10g "FCFS FRFCFS FRFCFS_Cap BLISS PhaSched_final"
+for s in FRFCFS PhaSched_final; do f=fl_cnn_${s}_10g; awk -F, -v n=$f 'NR>1{a+=$12;p+=$13;r+=$14;w+=$15;f+=$16} END{print n,a,p,r,w,f}' $f.phases.csv; done
+```
+Energy: `phasched/scripts/energy.py <prefix> <suffix> <schedA> <schedB>` (Python; run outside the container on the
+copied CSVs, e.g. `energy.py fl_cnn _10g FRFCFS PhaSched_final`). Typical 4Gb x8 DDR4-2400 IDD values.
+
+### Step 12 result (single run, round normalised to FR-FCFS)
+FCFS 1.0752, Cap 1.0087, BLISS 1.0071, PhaSched_final 0.9988; TRAIN read latency 62.4 (FR-FCFS) vs 62.5 (PhaSched).
+
+## Step 12b — CNN-L (FC hidden 2048, 64.4 MB) — not used in the paper
+```bash
+cd /DAMOV/phasched/configs/zsim
+for s in FCFS FRFCFS FRFCFS_Cap BLISS PhaSched_final; do
+  sed -e "s#model=cnn rounds=1 steps=2#model=cnn rounds=1 steps=2 fc=2048#" -e "s#fl_cnn_${s}_10g\"#fl_cnnL_${s}_10g\"#" fl_cnn_${s}_10g.cfg > fl_cnnL_${s}_10g.cfg
+done
+cd /DAMOV/simulator
+nohup sh -c 'for s in FCFS FRFCFS FRFCFS_Cap BLISS PhaSched_final; do echo fl_cnnL_${s}_10g; done | xargs -P 4 -I{} sh -c "./build/opt/zsim ../phasched/configs/zsim/{}.cfg > ../phasched/results/{}.log 2>&1"' > /DAMOV/phasched/results/step12L.log 2>&1 &
+```
+Result: FCFS 1.1683, Cap 1.0086, BLISS 1.0060, PhaSched 1.0006 → paper keeps the 32 MB CNN (agreed before running).
+
+### flsum.sh fix (found with CNN-L)
+FCFS CNN-L round time overflowed awk's `%d` (printed 2147483647). In `phasched/scripts/flsum.sh` the data printf is now:
+```bash
+      printf "%-20s %12.0f %8.1f %6d %6d %9d %11.0f %11.0f %12.0f\n", s, c, (r?l/r:0), p50, p99, t, w, rr, w+c+rr }' "$f.phases.csv"
+```
+
+---
+
+## Step 13 — Statistics experiment (repeat runs with confidence intervals)
+Up to 10 runs of {FRFCFS, FRFCFS_Cap, BLISS, PhaSched_v2} × {dnn, cnn, lstm, gru}; Welch t-interval (95 %) and
+p-value of each scheduler vs FR-FCFS. Results are **not** logged yet (user's request). No Python in the container,
+so the statistics script is bash + awk (mawk-compatible).
+
+### 13.1 Statistics script
+```bash
+mkdir -p /DAMOV/phasched/scripts && cat > /DAMOV/phasched/scripts/flstats.sh <<'EOF'
+#!/bin/bash
+# usage: flstats.sh [results_dir]   -- run-to-run statistics, no python needed
+D=${1:-.}
+for wl in dnn cnn lstm gru; do
+  case $wl in dnn) N=MLP;; cnn) N=CNN;; lstm) N=LSTM;; gru) N=GRU;; esac
+  for s in FRFCFS FRFCFS_Cap BLISS PhaSched_v2; do
+    for suf in "" _rep _r2 _r3 _r4 _r5 _r6 _r7 _r8 _r9 _r10 _r11 _r12 _r13 _r14 _r15 _r16 _r17 _r18 _r19 _r20; do
+      f=$D/fl_${wl}_${s}${suf}_10g
+      [ -f $f.phases.csv ] && grep -q '^R' $f.dma.csv 2>/dev/null || continue
+      awk -F, -v s=$s -v dma=$f.dma.csv '$1==2{c+=$3-$2;r+=$5;l+=$6} END{while((getline x<dma)>0){split(x,a,",");if(a[1]=="W")w=a[4]-a[3];if(a[1]=="R")rr=a[4]-a[3]} printf "%s %.0f %.4f\n", s, w+c+rr, (r?l/r:0)}' $f.phases.csv
+    done
+  done | awk -v N=$N '
+  function tcrit(df,  t){ split("12.706 4.303 3.182 2.776 2.571 2.447 2.365 2.306 2.262 2.228 2.201 2.179 2.160 2.145 2.131 2.120 2.110 2.101 2.093 2.086 2.080 2.074 2.069 2.064 2.060 2.056 2.052 2.048 2.045 2.042", t, " "); return (df < 30.5) ? t[int(df)] : 1.96 }
+  function erfc(x,  t,y){ t=1/(1+0.3275911*x); y=t*(0.254829592+t*(-0.284496736+t*(1.421413741+t*(-1.453152027+t*1.061405429)))); return y*exp(-x*x) }
+  function pval(t,df,  z){ if(t<0)t=-t; z=t*(1-1/(4*df))/sqrt(1+t*t/(2*df)); return erfc(z/sqrt(2)) }
+  { n[$1]++; v[$1,n[$1]]=$2; lat[$1]+=$3; if(!($1 in seen)){seen[$1]=1; ord[++k]=$1} }
+  END{
+    if(!("FRFCFS" in n)) exit
+    print "== " N
+    printf "%-12s %3s %10s %7s %20s %8s %20s %6s %6s\n","sched","n","mean(Mcyc)","std%","95%CI of mean","norm","95%CI of norm","p","lat"
+    for(i=1;i<=k;i++){ s=ord[i]; m=0; for(j=1;j<=n[s];j++) m+=v[s,j]; m/=n[s]; q=0; for(j=1;j<=n[s];j++) q+=(v[s,j]-m)^2
+      sd[s]=(n[s]>1)?sqrt(q/(n[s]-1)):0; mu[s]=m }
+    order="FRFCFS FRFCFS_Cap BLISS PhaSched_v2"; c=split(order,O," ")
+    nb=n["FRFCFS"]; mb=mu["FRFCFS"]; sb=sd["FRFCFS"]
+    for(i=1;i<=c;i++){ s=O[i]; if(!(s in n)) continue
+      ci=(n[s]>1)?tcrit(n[s]-1)*sd[s]/sqrt(n[s]):0
+      cm=sprintf("[%.2f,%.2f]",(mu[s]-ci)/1e6,(mu[s]+ci)/1e6)
+      if(s=="FRFCFS"){ printf "%-12s %3d %10.2f %7.3f %20s %8.4f %20s %6s %6.1f\n",s,n[s],mu[s]/1e6,100*sd[s]/mu[s],cm,1,"-","-",lat[s]/n[s]; continue }
+      d=mu[s]-mb; se2=((n[s]>1)?sd[s]^2/n[s]:0)+((nb>1)?sb^2/nb:0)
+      if(n[s]>1 && nb>1 && se2>0){ se=sqrt(se2); df=se2^2/((sd[s]^2/n[s])^2/(n[s]-1)+(sb^2/nb)^2/(nb-1)); h=tcrit(df)*se
+        nc=sprintf("[%.4f,%.4f]",(mb+d-h)/mb,(mb+d+h)/mb); p=sprintf("%.3f",pval(d/se,df)) } else { nc="(need n>=2)"; p="-" }
+      printf "%-12s %3d %10.2f %7.3f %20s %8.4f %20s %6s %6.1f\n",s,n[s],mu[s]/1e6,100*sd[s]/mu[s],cm,mu[s]/mb,nc,p,lat[s]/n[s] }
+  }'
+done
+exit 0
+EOF
+chmod +x /DAMOV/phasched/scripts/flstats.sh
+```
+Columns: `n`, mean round (M cycles), `std%`, 95 % CI of the mean, `norm` (mean ÷ FR-FCFS mean), 95 % CI of `norm`
+(entirely below 1.0000 = significantly faster), `p` (approximate for small n; trust the CI), `lat` (TRAIN read latency).
+
+### 13.2 Repeat configs
+```bash
+cd /DAMOV/phasched/configs/zsim
+sed -e "s#DDR4-PhaSched_final.cfg#DDR4-PhaSched_v2.cfg#" -e "s#fl_cnn_PhaSched_final_10g\"#fl_cnn_PhaSched_v2_10g\"#" fl_cnn_PhaSched_final_10g.cfg > fl_cnn_PhaSched_v2_10g.cfg
+for m in dnn cnn lstm gru; do for s in FRFCFS FRFCFS_Cap BLISS PhaSched_v2; do for r in 2 3 4 5 6 7 8 9 10; do
+  [ -f fl_${m}_${s}_r${r}_10g.cfg ] || sed -e "s#fl_${m}_${s}_10g\"#fl_${m}_${s}_r${r}_10g\"#" fl_${m}_${s}_10g.cfg > fl_${m}_${s}_r${r}_10g.cfg
+done; done; done
+ls fl_*_r[0-9]*_10g.cfg | wc -l          # >= 144
+chown -R 1037:1041 /DAMOV/phasched
+```
+
+### 13.3 Job list (interleaved by repeat number, skips finished runs)
+```bash
+cat > /DAMOV/phasched/scripts/joblist.sh <<'EOF'
+#!/bin/bash
+# prints every config that has not finished yet, interleaved by repeat number
+R=/DAMOV/phasched/results
+for r in "" _r2 _r3 _r4 _r5 _r6 _r7 _r8 _r9 _r10; do
+  for m in dnn cnn lstm gru; do for s in FRFCFS FRFCFS_Cap BLISS PhaSched_v2; do
+    n=fl_${m}_${s}${r}_10g
+    grep -q '^R' $R/$n.dma.csv 2>/dev/null || echo $n
+  done; done
+done
+EOF
+chmod +x /DAMOV/phasched/scripts/joblist.sh
+```
+
+### 13.4 Backup of the paper's runs (optional, before starting)
+```bash
+cd /DAMOV/phasched/results && tar czf /DAMOV/phasched/paper_results_backup.tgz fl_*_10g.phases.csv fl_*_10g.dma.csv fl_*_10g.ramulator.stats
+```
+The experiment never overwrites the paper's runs: different names (`_r2`…`_r10`, `PhaSched_v2`), and finished runs are skipped.
+
+### 13.5 Start / check / stop / resume
+Start (or resume; continues where it stopped):
+```bash
+cd /DAMOV/simulator
+nohup sh -c '/DAMOV/phasched/scripts/joblist.sh | xargs -P 4 -I{} sh -c "./build/opt/zsim ../phasched/configs/zsim/{}.cfg > ../phasched/results/{}.log 2>&1; rm -f ../phasched/results/{}.dramRequestsPerPhase"' > /DAMOV/phasched/results/stats_runs.log 2>&1 &
+```
+Runs left: `/DAMOV/phasched/scripts/joblist.sh | wc -l` · statistics so far: `cd /DAMOV/phasched/results && ../scripts/flstats.sh .`
+· disk: `du -sh /DAMOV/phasched/results`
+Stop:
+```bash
+pkill -f joblist.sh; pkill -f "xargs -P 4"
+```
+```bash
+pkill -f "build/opt/zsim"
+```
+Interrupted runs have no `R` line in their `dma.csv`, so the job list re-runs them on resume.
+
+### Status
+Started 2026-11-28 (121 runs queued), stopped by the user the same day, to be resumed overnight. First look with
+existing runs (n = 3–4): Cap and BLISS significantly slower than FR-FCFS in 5 of 6 cases; PhaSched_v2 not
+significantly different from FR-FCFS. Final results pending.
+
+---
+
+## Paper — build and final edits
+- Sources in `paper/` (build directory `paper/build/` is gitignored). Build: `pdflatex` twice; the `.bbl` is
+  `\input` directly (do **not** run bibtex into it). `refs_full.bbl` = full references minus the uncited ResNet
+  entry; `refs_short.bbl` = abbreviated references.
+- Limit: 2 pages of content; references may go on page 3. Check with
+  `pdftotext -f 3 -l 3 -layout <file>.pdf - | head -3` → the first line on page 3 must be "REFERENCES".
+- Final versions: `paper/main_user_v10.tex` / `main_user_v11.tex` (long version: Table III with all four schedulers,
+  guide edits), `paper/main_sub_fix2.tex` / `main_sub_fix3.tex` (short version, `refs_short.bbl`). Edit history:
+  `paper/CHANGES.md` and PROGRESS_LOG "Paper revision before the deadline".
+- Guide's fixes (2026-11-30): FCFS bars in Fig. 2 (hatched, full height, `patterns` tikz library, y 0.97–1.12),
+  specific FCFS sentence (+7.6 % avg, up to 10.8 % LSTM, doubles MLP training read latency), 20 % stated as MLP
+  median read latency 75 → 60 DRAM cycles, NIC / DMA / FR-FCFS / 99th-percentile spelled out, CNN latency 62.5.
+- Table III data: `../scripts/flsum.sh fl_<m> _10g "FRFCFS FRFCFS_Cap BLISS PhaSched_final"` (columns `train_cyc`, `rd_avg`).

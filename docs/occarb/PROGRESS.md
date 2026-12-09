@@ -1002,3 +1002,36 @@ Core-first's (lowest) slowdown, and reduces FR-FCFS's NIC-induced slowdown by ab
     fills in short bursts that don't reflect real buffer slack.
   - Paper sentence added (positive and accurate): the proxy keeps loss-freedom; the NIC occupancy signal lowers
     the slowdown further to 1.034×, confirming buffer occupancy as the right measure of I/O slack.
+
+### Step 13: paper finalisation (revisions 1–12, details in `paper/CHANGES.md`)
+- Final source: `paper/paper3_async_io_core_arbitration.tex` (+ `.bbl`, `.pdf`). Body = 2 pages, references on page 3.
+- **Reference point changed (Rev. 8–9):** all results are reported as training time normalised to FR-FCFS in the
+  same configuration (ratio of geometric means = geometric mean of per-workload ratios), lower is better.
+  T_alone (ρ = 0) only enters as context: "network traffic lengthens FR-FCFS iterations by 4.6% (16.9% at 25 GbE)".
+- **Headline numbers in the paper (10 GbE, ρ = 1, 256 kB unless noted):**
+
+  | claim | value | source |
+  |---|---|---|
+  | OCCARB vs FR-FCFS | 1.2% faster (0.988), 0 loss | 1.0335 / 1.0460 |
+  | at 25 GbE | 3.6% faster (0.964), 0 loss | 1.1268 / 1.1690 |
+  | share of FR-FCFS overhead removed | 27% ("over a quarter") | (4.60 − 3.35) / 4.60 |
+  | Core-first | 1.1% faster, 0.008% loss (0.10% at 25 GbE, 0.24% at 32 kB), 0.33% idle upload slots | |
+  | DMA-first / BLISS | 0.4% / 0.8% slower | |
+  | LSTM / RNN | 3.2% / 1.3% faster | per-model E1 |
+  | 1 MB buffers | 1.6% faster, best of all policies | E3 |
+  | DMA-queue proxy (no sideband) | 1.003 (FR-FCFS speed), 0 loss; with the NIC signal 1.2% faster than FR-FCFS | E5 |
+
+- **Table III** (Rev. 5, 8): two column groups, "Link rate (256 kB buffers)" 1/10/25 G and
+  "Buffer size (10 GbE)" 32/256 kB/1 MB, FR-FCFS = 1, plus packet-loss rows for Core-first and OCCARB.
+  Sentence: "among the lossless policies it is the fastest at 10 GbE for every buffer size, and within 0.4%
+  of the fastest at 1 and 25 GbE" (1 GbE: DMA-first 0.38% ahead; 25 GbE: BLISS 0.29% ahead).
+- **Fig. 2** (Rev. 6, 11, 12): time vs FR-FCFS against ρ; thin lines, outlined filled markers (one shape per
+  policy), light error bars, grid; no horizontal offset.
+- **Audit (Rev. 9):** every number in text, Table III and Fig. 2 recomputed from the 4-decimal geometric means;
+  all match after rounding. One wording fix: the proxy comparison now says "1.2% faster than FR-FCFS"
+  (vs the proxy itself it is 1.5% faster).
+- **Open item:** DMA-first and BLISS at 32 kB and 1 MB were normalised from 3-decimal S values, so their
+  last digit may be off by 1 (none is a bold entry). Check on the user machine:
+  `for b in 32 1024; do for p in FRFCFS DMAFirst BLISS; do awk -F, -v p=$p -v b=$b '$1=="E3" && $3==p && $6+0==b {s+=log($10);n++} END{printf "%s %s kB: %.4f\n",p,b,exp(s/n)}' occarb/results/analysis/agg.csv; done; done`
+- **Known reviewer exposure:** the 10 GbE gain (1.2%) is close to the run-to-run spread (≤1.5%); the
+  25 GbE (3.6%) and LSTM (3.2%) gains are clearly above it.

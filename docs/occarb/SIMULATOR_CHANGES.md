@@ -461,3 +461,51 @@ and the Step 6/7 unit tests.
 ### Undo
 - Remove the E1 block and the 6 one-line edits.
 - Run `bash occarb/rebuild.sh`.
+
+## Steps 9–12: workloads, sweep, analysis, DMA-queue proxy (no simulator source changes)
+Steps 9–12 add files under `simulator/occarb/` only. **ZSim and Ramulator source code is unchanged after Step 8**
+(last source commit: "Step 8: BLISS baseline").
+
+### Step 9: FL training workloads (`occarb/workloads/fltrain/`)
+- `nn.h`: header-only C++ DNN (MLP), RNN, LSTM and GRU with forward/backward passes, SGD and OpenMP loops.
+- `fltrain.cc`: `fltrain check` (gradient and convergence tests, native), `fltrain info <model>`,
+  `fltrain <model> [k=v ...]`. Runs `warmup` iterations natively, then exactly `iters` (default 1) iterations between
+  `zsim_roi_begin()` / `zsim_roi_end()`. Defaults: batch 8; DNN D=1024 H=2048 L=2; RNN H=1024; LSTM/GRU H=512;
+  D=256, T=8 for the recurrent models. Weights + gradients 9–48 MB, larger than the 8 MB L3.
+- `build.sh`: `g++ -O3 -fopenmp -std=c++11 -I ../../../misc/hooks` (SSE only, no `-march`, so Pin 2.14 can run it).
+- `occarb/step9/run_check.sh`: native checks plus one ZSim run per model.
+- Runs use `env OMP_NUM_THREADS=<cores> OMP_WAIT_POLICY=ACTIVE`.
+- Undo: delete `occarb/workloads/fltrain/` and `occarb/step9/`.
+
+### Step 10: experiment sweep (`occarb/step10/`)
+- `run_one.sh EXP MODEL POLICY LINK RHO BUF LO HI REP`: builds one run directory under `occarb/results/<EXP>/`
+  from `templates/template_occarb.cfg` and `ramulator-configs/DDR4-occarb.cfg` (via `lib.sh`: `gen_cfg`,
+  `ram_policy`, `ram_set`, `nic_set`), runs 4-core ZSim with fltrain (iters=1, warmup=1) and writes `DONE`.
+  At rho = 0 the NIC is disabled (this gives the T_alone baseline).
+- `sweep.sh jobs|run|status`:
+  - E1: rho in {0.25, 0.5, 0.75, 1} at 10 GbE, 256 kB, all 5 policies, plus a rho = 0 baseline.
+  - E2: link rate 1 and 25 GbE.
+  - E3: buffer size 32, 64 and 1024 kB.
+  - E4: 6 OCCARB threshold pairs.
+  - All of E1–E4: 4 models × 3 repeats. Restartable: finished runs are skipped.
+- `collect.sh`: one CSV row per run, written to `occarb/results/results.csv`. Columns: cycles, DRAM stats,
+  `nic*` stats, `occarb_*_cycles_0`, `occarb_transitions_0`, `bliss_blacklistings_0`.
+- Undo: delete `occarb/step10/` and `occarb/results/`.
+
+### Step 11: analysis (`occarb/step11/analyze.sh`, bash + awk only)
+- S = cycles / T_alone(model), where T_alone is the mean of the E1 rho = 0 runs. Mean, min and max over repeats.
+- Loss = rx_dropped / rx_arrived.
+- Underruns = tx_underruns / (tx_sent + tx_underruns).
+- URGENT % = urgent / (relaxed + neutral + urgent) cycles.
+- Writes `occarb/results/analysis/`: `agg.csv`, `summary.txt`, `paper_numbers.txt`, `fig2_<model>.dat`,
+  `fig2.tex` and `fig2.svg`.
+- The paper reports time normalised to FR-FCFS (paper Rev. 8): the ratio of the geometric-mean S values for the
+  same configuration. This equals the geometric mean of the per-workload ratios, because T_alone cancels out.
+
+### Step 12: DMA-queue proxy policy name (`occarb/step10/run_one.sh`, 2 edits)
+- Policy `OCCARB_DMAQ` = `src_policy = OCCARB` plus `occarb_source = dmaq`. The `occarb_source` option already
+  existed in Controller.h (Step 7, unit test 7c).
+- Line 13: `if [ "$POL" = OCCARB_DMAQ ]; then ram_policy "$D" OCCARB; ram_set "$D" occarb_source dmaq; else ram_policy "$D" "$POL"; fi`
+- Line 14: the threshold settings apply to both `OCCARB` and `OCCARB_DMAQ` (`[ "${POL%_DMAQ}" = OCCARB ]`).
+- E5 = 4 models × 3 repeats at 10 GbE, rho = 1, 256 kB. Results are in PROGRESS.md, Step 12.
+- Simulator behaviour changed? No. The change is only in a run script.

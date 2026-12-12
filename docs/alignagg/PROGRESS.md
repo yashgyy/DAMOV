@@ -103,6 +103,7 @@ not guaranteed to run on core t.
 | 2026-12-12 | Under ZSim, choose ALIGNAGG work by the core a thread runs on (raw `getcpu` system call), not by OpenMP thread id | ZSim assigns cores in wake-up order; it intercepts `getcpu` and returns the simulated core |
 | 2026-12-12 | Client-major baseline keeps the plain OpenMP split | it represents the natural layout without any placement awareness |
 | 2026-12-12 | Home vault of PIM core c is `c % 32`; count local/remote per core in Ramulator's PIM path, for accepted requests only | matches the work split in `fedavg.c` for up to 64 cores; refused requests are retried and would be double-counted |
+| 2026-12-12 | Existing files are described as edits (find this, add that), never sent as whole files; new files in full | your preference |
 | 2026-12-12 | Test Ramulator through `RamulatorWrapper` in a standalone C++ program | checks the counters and the vault mapping without needing ZSim |
 
 ## Environment

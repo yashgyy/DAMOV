@@ -10,7 +10,9 @@ Progress and status are tracked separately in [`PROGRESS.md`](PROGRESS.md).
 ## How to use this guide
 
 1. Do one step at a time, in order.
-2. Make the changes exactly as listed (full file contents are given).
+2. Make the changes exactly as listed. **New files** are given in full. **Existing files** are
+   given as edits only: the line(s) to find, then what to add, change or remove. (Step 2
+   predates this rule and gives `fedavg.c` in full, with a diff.)
 3. Run that step's tests. Move on only when they print `PASSED`.
 4. Record the result in `PROGRESS.md`.
 

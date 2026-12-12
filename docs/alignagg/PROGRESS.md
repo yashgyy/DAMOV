@@ -17,7 +17,7 @@ this branch under `workloads/fedavg/`, identical to the guide.
 | 5 | Register the workload with DAMOV-SIM (config generator, runner, checker) | Done | 38 unit checks (bash); 8-run ZSim mini-sweep (C1–C5); prefetcher fix at 4/16/32/64 cores; DDR4 host smoke run | 2026-12-12 |
 | 6 | Remote-vault penalty actually applied; correct for 64 NDP cores | Done | Ramulator test (6 runs, T1–T6) + ZSim runs at 4/32/64 cores | 2026-12-12 |
 | 7 | Run the sweep | Running (7e-2: full sweep under 68 GB) | checker C1–C5 on every batch | — |
-| 8 | Extract metrics and energy, fill in the paper | Waiting for you (8a metrics tool) | 26 checks + run on `cal` | — |
+| 8 | Extract metrics and energy, fill in the paper | Tool done (8a passed); waiting for sweep + energy parameters | 26 checks + run on `cal` | — |
 
 The plan was renumbered on 2026-12-12: Step 2 ("verify mapping and pinning") was split into
 Step 2 (fix thread-to-core assignment in the workload) and Step 3 (Ramulator counters and
@@ -343,7 +343,17 @@ not guaranteed to run on core t.
   hops, energy split core / array / movement) and `tests/alignagg/test_step8_metrics.sh`
   (26 checks; 6 planted bugs caught).
 - **Energy parameters are placeholders** (see the guide); values and sources to be decided.
-- **Your run 8a (tests + metrics on `cal`):** _pending_
+- **Your run 8a (2026-12-12): PASSED.** 26/26 checks; metrics on `cal` (MobileNetV2, K = 8,
+  dense): 16 runs, 0 without results. Highlights (cycles; energy uses placeholder parameters):
+  - 64 cores: ALIGNAGG 1.818M vs client-major 2.819M (1.55× faster), vs host 9.671M (5.3×),
+    vs host+prefetcher 9.721M (5.3×). Speedup over 1-core host: 32.5× (ALIGNAGG), 21.0× (CM),
+    6.1× (host). Host saturates from 16 cores (1-channel DDR4).
+  - Words moved at 64 cores: ALIGNAGG 0.20M vs CM 34.0M and host 35.0M (−99.4%); remote
+    fraction 0.0057 vs 0.969.
+  - 16 cores: ALIGNAGG 8.34M vs CM 10.05M (1.21×), remote 0.50 (expected 1 − 16/32).
+  - 1 NDP core is 2.4× slower than 1 host core (no L2/L3), so NDP gains need many cores.
+  - Energy (placeholders): ALIGNAGG 5768 µJ vs CM 7445 µJ (−22%) vs host 22798 µJ at 64 cores;
+    not reportable until the energy parameters are chosen.
 
 ## Environment
 

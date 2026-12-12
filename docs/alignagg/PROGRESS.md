@@ -92,9 +92,15 @@ not guaranteed to run on core t.
   Confirmed from your file: the block was inside the host branch
   (`else{ Packet packet = form_request_packet(req); ...}`). Fix: move it into the
   `if(pim_mode_enabled){` block, after `++mem_req_count;`, before `return true;`.
-- **Your run 3a, attempt 2:** output not pasted yet. The counters evidently work in PIM
-  mode (3b below measures plausible fractions), so Step 3 is counted as passed; paste the
-  `make test` output to complete the record.
+- **Your run 3a, attempt 2 (2026-12-12): PASSED** (after moving Edit 3 into the PIM branch):
+
+  ```
+  ./test_step3_ramulator 32 pim   ->  5 checks passed, 0 failed
+  ./test_step3_ramulator 64 pim   ->  5 checks passed, 0 failed
+  ./test_step3_ramulator 4 host   ->  4 checks passed, 0 failed
+  STEP 3 RAMULATOR TESTS PASSED
+  ```
+
 - **Your run 3b (ZSim smoke test, 2026-12-12): PASSED.**
 
   | Run | `remote_vault_fraction` |

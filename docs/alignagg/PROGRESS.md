@@ -296,7 +296,14 @@ not guaranteed to run on core t.
   16 runs, 8 at a time) to measure real run times and memory; then pick the number of parallel
   jobs and the order of the full sweep (main-figure configs first), and decide whether the
   largest configs (ResNet-50, K = 128 dense, 13 GB) are run or capped with `--max-gb`.
-- **Your run 7a:** _pending_
+- **Your run 7a (2026-12-12): PASSED.** 16/16 in 3 min 29 s (8 parallel), check PASSED, ALIGNAGG
+  remote 0.97 / 0.87 / 0.50 / 0.006 at 1/4/16/64 cores; peak memory 6 GB; disk 8.3 MB. Run times
+  29–139 s. 1-core cycles: host 59.2M, host_pref 52.4M, ndp_cm 143.7M, ndp_aa 146.7M (1 NDP core
+  is about 2.5× slower than 1 host core). Disk free on /DAMOV: 39 GB; shmmax unlimited.
+- **Plan 7b:** full sweep (576), split by footprint with new `scripts/alignagg_split.sh`: 32 runs
+  > 4 GB (ResNet-18/50, K = 128, dense) 5 at a time, 544 others 10 at a time, both longest first,
+  in the background. Estimate ~10 h wall, ~2–3 GB disk.
+- **Your run 7b:** _pending_
 
 ## Environment
 

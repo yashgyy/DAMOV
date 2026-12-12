@@ -4303,3 +4303,91 @@ bash tests/alignagg/check_step5.sh config_files/cal/manifest.csv && sort -k3 -n 
 
 What to report: the per-run times printed by the runner (`done ... (N s)`), the total time, the
 peak memory line, and the checker output. Pass condition: `STEP 5 RUN CHECK PASSED`.
+
+### 7a results (your run, 2026-12-12)
+
+16 of 16 done in 3 min 29 s (8 at a time); `STEP 5 RUN CHECK PASSED`; ALIGNAGG remote 0.97 /
+0.87 / 0.50 / 0.006 at 1 / 4 / 16 / 64 cores (= 1 − T/32); peak memory 6 GB; disk 8.3 MB in
+total. Per-run times 29–139 s (1-core NDP slowest); 1-core cycles: host 59.2M, host_pref 52.4M,
+ndp_cm 143.7M, ndp_aa 146.7M.
+
+Estimate for the full sweep (run time grows with d × K): about 240× this batch, i.e. 110–120
+hours of single-run time; the longest run (ResNet-50, K = 128, dense, 1 core) about 4–5 h.
+Disk: about 2–3 GB. Memory is the limit: ResNet-50 K = 128 dense needs 13.2 GB and ResNet-18
+K = 128 dense 6.0 GB (32 runs); everything else ≤ 3.4 GB.
+
+### 7b. The full sweep
+
+Two run lists, each longest first: the 32 runs above 4 GB with 5 at a time (≤ 70 GB), the other
+544 with 10 at a time (≤ 45 GB). Both run at the same time in the background, so closing the
+terminal does not stop them. Expected wall time about 10 hours.
+
+New file `simulator/scripts/alignagg_split.sh`:
+
+```bash
+#!/bin/bash
+# Split a manifest (from alignagg_configs.sh) into two run lists, each ordered
+# longest run first, so a sweep can run big-memory configs with fewer parallel
+# jobs than the rest:
+#   <dir>/runlist_big.txt    footprint > BIG_GB
+#   <dir>/runlist_small.txt  the rest
+#
+# usage (from simulator/): bash scripts/alignagg_split.sh config_files/<tag>/manifest.csv [BIG_GB]
+#   BIG_GB defaults to 4.
+#
+# Estimated work per run (only its order matters): dense d*K; fold 1.5*d*K;
+# sparse K*d*p/100 + d; 1-core runs x3 (they are the slowest in the calibration).
+set -u
+MANIFEST="${1:?usage: bash scripts/alignagg_split.sh MANIFEST [BIG_GB]}"
+BIG_GB="${2:-4}"
+[ -f "$MANIFEST" ] || { echo "manifest not found: $MANIFEST"; exit 1; }
+DIR="$(dirname "$MANIFEST")"
+
+tr -d '\r' < "$MANIFEST" | awk -F, -v big="$BIG_GB" '
+NR > 1 && $1 != "" {
+    v = $6; w = $4 * $5
+    if (v ~ /^sparse/) { p = (v == "sparse1") ? 1 : 10; w = $5 * $4 * p / 100 + $4 }
+    else if (v == "fold2") w = 1.5 * w
+    if ($2 == 1) w *= 3
+    printf "%.0f %s %s\n", w, ($10 > big * 1e9 ? "big" : "small"), $11
+}' | sort -k1,1nr > "$DIR/ranked.txt"
+
+awk '$2 == "big"   {print $3}' "$DIR/ranked.txt" > "$DIR/runlist_big.txt"
+awk '$2 == "small" {print $3}' "$DIR/ranked.txt" > "$DIR/runlist_small.txt"
+echo "big   (> $BIG_GB GB): $(grep -c . "$DIR/runlist_big.txt") runs -> $DIR/runlist_big.txt"
+echo "small:              $(grep -c . "$DIR/runlist_small.txt") runs -> $DIR/runlist_small.txt"
+total=$(tr -d '\r' < "$MANIFEST" | awk -F, 'NR > 1 && $1 != ""' | wc -l)
+[ "$(cat "$DIR/runlist_big.txt" "$DIR/runlist_small.txt" | grep -c .)" = "$total" ] || { echo "ERROR: lists do not cover the manifest"; exit 1; }
+echo "longest first: $(head -n 1 "$DIR/runlist_big.txt" "$DIR/runlist_small.txt" | grep -v '^==' | grep . | tr '\n' ' ')"
+```
+
+Checked in the cloud session: on the default 576-config manifest it gives 32 big + 544 small,
+the two lists together are exactly the manifest's configs, and the longest runs come first.
+
+Run (inside the container, from `/DAMOV/simulator`):
+
+```bash
+bash scripts/alignagg_configs.sh --tag main && bash scripts/alignagg_split.sh config_files/main/manifest.csv
+```
+
+```bash
+nohup bash scripts/alignagg_run.sh config_files/main/runlist_big.txt 5 > sweep_big.log 2>&1 &
+```
+
+```bash
+nohup bash scripts/alignagg_run.sh config_files/main/runlist_small.txt 10 > sweep_small.log 2>&1 &
+```
+
+Progress, any time:
+
+```bash
+grep -c "^done" sweep_big.log sweep_small.log; grep FAILED sweep_*.log; free -g | head -2; tail -n 1 sweep_big.log sweep_small.log
+```
+
+When both logs end with `finished: ...`:
+
+```bash
+bash tests/alignagg/check_step5.sh config_files/main/manifest.csv > check_main.txt; tail -n 30 check_main.txt
+```
+
+A failed run can be retried by starting the same `alignagg_run.sh` line again: finished runs are skipped.

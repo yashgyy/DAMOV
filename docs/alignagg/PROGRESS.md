@@ -206,7 +206,21 @@ not guaranteed to run on core t.
   Python generator for 3 option sets (576, 544, 48 configs); 38/38 checks with `mawk`; 10 planted
   bugs all caught; end to end with fake ZSim (24 configs) PASSED, forced crash reported.
 - **Your run 5a (unit tests):** _pending_
-- **Your run 5b (mini-sweep, tiny, K = 8, dense, 4 and 32 cores):** _pending_
+- **Your run 5b, attempt 1 (2026-12-12): 7 of 8 PASSED, `host_pref`/32 crashed.**
+  | design | 4 cores | 32 cores |
+  |---|---|---|
+  | host | 0.0000 | 0.0000 |
+  | host_pref | 0.0000 | crash |
+  | ndp_cm | 0.9688 | 0.9687 |
+  | ndp_aa | 0.8748 (expected 0.875) | 0.0072 |
+  All checksums 499500.027068. The crash happens every time (2 of 2 runs). It is in ZSim, not in our
+  configs: `Failed assertion coherence_ctrls.cpp:125 '*state == S || *state == E'` in the L1 on a
+  GETS, then a segfault. Cause (from the source): `StreamPrefetcher::access` (`prefetcher.cpp:169`)
+  sends its prefetches with the L1's `childLock`, and the L2 releases that lock while it handles
+  them (`coherence_ctrls.h:324`). Another core can then invalidate the line the L1 has just
+  filled, and the L1 finds it in state I. This needs a line that many cores share; with 32
+  threads the likely one is the OpenMP barrier, which threads spin on.
+- **Your run 5b, attempt 2:** _pending_ (passive OpenMP waiting; `host_pref` at 16 and 64 cores)
 
 ## Environment
 
@@ -225,4 +239,5 @@ not guaranteed to run on core t.
 - ResNet-50 with K = 128 needs about 13 GB; configurations will be scaled down (Step 7).
 - DAMOV prints no energy directly; an energy model is needed (Step 8).
 - **Decision needed (before Step 7):** host memory. Paper Table I says DDR4-2400; DAMOV's host templates use HMC. Generator supports both (`--host-mem hmc|ddr4`, default `hmc`).
+- ZSim stream prefetcher race crashes `host_pref` at 32 cores (see Step 5 log); fix or work around before Step 7.
 - Sparse ALIGNAGG showed 4.5% remote at the tiny size; recheck at real model sizes (Step 7).

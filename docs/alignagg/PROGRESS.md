@@ -16,7 +16,7 @@ this branch under `workloads/fedavg/`, identical to the guide.
 | 4 | Extensions: fold-on-arrival and sparse top-k | Done | 411 + 392 + 919 checks + 4 end-to-end; 2 ZSim smoke runs | 2026-12-12 |
 | 5 | Register the workload with DAMOV-SIM (config generator, runner, checker) | Done | 38 unit checks (bash); 8-run ZSim mini-sweep (C1–C5); prefetcher fix at 4/16/32/64 cores; DDR4 host smoke run | 2026-12-12 |
 | 6 | Remote-vault penalty actually applied; correct for 64 NDP cores | Done | Ramulator test (6 runs, T1–T6) + ZSim runs at 4/32/64 cores | 2026-12-12 |
-| 7 | Run the sweep | Waiting for you (7d memory fix, then restart the sweep) | checker C1–C5 on every batch | — |
+| 7 | Run the sweep | Waiting for you (7d memory fix, 7e sweep under 68 GB) | checker C1–C5 on every batch | — |
 | 8 | Extract metrics and energy, fill in the paper | Waiting for you (8a metrics tool) | 26 checks + run on `cal` | — |
 
 The plan was renumbered on 2026-12-12: Step 2 ("verify mapping and pinning") was split into
@@ -188,6 +188,7 @@ not guaranteed to run on core t.
 | 2026-12-12 | Expected ALIGNAGG remote fraction is `1 − min(T, 32)/32`, not 0, for T < 32 NDP cores | with fewer cores than vaults, cores must also process vaults that have no core |
 | 2026-12-12 | Fix the prefetcher's stale `wbAcc.reqCycle` (use it only when the record is valid) | a bug, not a model choice: the value was uninitialised stack data; keeps DAMOV's prefetcher model otherwise unchanged |
 | 2026-12-12 | Turn off DAMOV's locality monitor (`locality.h` max_instructions = 0) | it used 15–30 GB per 1-core run; its spatial/temporal locality stats are not used here and do not affect timing |
+| 2026-12-12 | Run the sweep with a memory-budget runner (68 GB) instead of fixed job counts | your limit of 65–70 GB; run sizes range from 0.1 to 13 GB, so only a memory-aware scheduler can keep the total under a cap while using it fully |
 
 ### Step 5: Register the workload with DAMOV-SIM (Done)
 
@@ -323,8 +324,14 @@ not guaranteed to run on core t.
     every address in 1-core runs (up to 2·10⁸, vector + maps; 15–30 GB). 1-core runs are first in
     both lists, which explains 104 GB in run 7b. Fix (guide 7d): `max_instructions = 0` in
     `locality.h` (locality stats unused; no effect on timing).
-  - Restart plan: big list 3 jobs, small list 10 jobs (≤ ~92 GB worst case).
-- **Your run 7d (rebuild, memory flat check, restart sweep):** _pending_
+  - Restart plan (replaced, see 7e): one runner for the whole manifest under a memory budget.
+- **Prepared 7e (2026-12-12), your limit 65–70 GB:** new `scripts/alignagg_run_budget.sh` runs
+  the whole manifest in `ranked.txt` order and starts a run only if (charges of running runs +
+  its charge) ≤ budget (default 68 GB; charge = footprint + 1 GB), measured use since start +
+  charge ≤ budget, and ≥ 10 GB stays available. Strict order (no starvation); over-budget run
+  runs alone. `tests/alignagg/test_step7_budget.sh`: 8 checks with a fake ZSim, all pass;
+  3 planted bugs caught.
+- **Your run 7d + 7e (rebuild, memory flat check, budget tests, sweep under 68 GB):** _pending_
 
 ### Step 8: Metrics and energy (Waiting for you)
 

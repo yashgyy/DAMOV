@@ -4557,27 +4557,366 @@ timeout 180 build/opt/zsim config_files/main/host_pref/1/resnet18_K128_dense.cfg
 for i in $(seq 7); do sleep 30; awk -v t="$(date +%T)" '/MemAvailable/ {printf "%s available %.1f GB\n", t, $2 / 1048576}' /proc/meminfo; done
 ```
 
-**7d-3. Restart the sweep** (only if 7d-2 stayed level). Each run now needs about its footprint
-plus 1 GB: at most 14 GB in the big list (ResNet-50 K = 128 dense, 13.1 GB) and at most 5 GB in
-the small list (most far less). 3 big + 10 small at once is at most about 92 GB of the 125 GB:
+**7d-3. Restart the sweep: see 7e** (one runner for all 576 runs, held under a memory budget).
+
+### 7e. Run the sweep under a memory budget (65–70 GB)
+
+Your limit: the sweep may use at most 65–70 GB. Fixed job counts cannot promise that (run sizes go
+from 0.1 to 13 GB), so a new runner decides from memory instead of a job count. It takes the
+whole manifest (big and small together) and starts the next run only when:
+
+- the runs already going plus the new one fit in the budget, each charged its footprint
+  (manifest column `footprint_bytes`) plus 1 GB for ZSim and Pin;
+- the memory really used since the runner started (MemAvailable at start minus now) plus the
+  new run's charge also fits, which catches a run that needs more than its charge; and
+- at least 10 GB stays available on the machine.
+
+It follows `ranked.txt` (longest first) strictly: a big run is never overtaken by small ones, so
+it cannot wait forever. A run that alone is larger than the budget runs by itself. Like
+`alignagg_run.sh`, it skips runs with a `.done` file and writes `<stats>.log`. Run **one** copy
+only: a second copy would have its own budget.
+
+Default budget 68 GB, at most 16 runs at once. Optional settings through the environment:
+`OVERHEAD_GB` (1), `RESERVE_GB` (10), `POLL` (5 s).
+
+### New file: `simulator/scripts/alignagg_run_budget.sh`
 
 ```bash
-cd /DAMOV/simulator && nohup bash scripts/alignagg_run.sh config_files/main/runlist_big.txt 3 > sweep_big.log 2>&1 &
+#!/bin/bash
+# Run every config of a manifest (from alignagg_configs.sh) under a memory budget.
+#
+# usage (inside the container, from simulator/):
+#   bash scripts/alignagg_run_budget.sh config_files/<tag>/manifest.csv [BUDGET_GB] [MAX_JOBS]
+#     BUDGET_GB  memory the sweep may use in total (default 68)
+#     MAX_JOBS   at most this many simulations at once (default 16)
+#
+# Each run is charged its footprint (manifest column footprint_bytes) plus
+# OVERHEAD_GB for ZSim and Pin. A run starts only when
+#   - the charges of the running runs plus its own charge fit in BUDGET_GB,
+#   - the memory really used since the start of this script (MemAvailable at
+#     start minus MemAvailable now) plus its charge fits in BUDGET_GB, and
+#   - at least RESERVE_GB stays available on the machine after its charge.
+# A run whose charge alone exceeds BUDGET_GB runs on its own.
+# Runs go in the order of <dir>/ranked.txt (from alignagg_split.sh: longest
+# first), else manifest order, and strictly in that order (a big run is never
+# overtaken by smaller ones, so it cannot starve).
+# Like alignagg_run.sh: output of a run goes to <stats>.log; a run that reaches
+# "ROI end" leaves <stats>.done and is skipped next time.
+#
+# Environment (all optional): OVERHEAD_GB (1), RESERVE_GB (10), POLL (5 s),
+#   MEMINFO (/proc/meminfo; for tests), ZSIM (build/opt/zsim).
+set -u
+
+MANIFEST="${1:?usage: bash scripts/alignagg_run_budget.sh MANIFEST [BUDGET_GB] [MAX_JOBS]}"
+BUDGET_GB="${2:-68}"
+MAX_JOBS="${3:-16}"
+OVERHEAD_GB="${OVERHEAD_GB:-1}"
+RESERVE_GB="${RESERVE_GB:-10}"
+POLL="${POLL:-5}"
+MEMINFO="${MEMINFO:-/proc/meminfo}"
+export SIM="$(cd "$(dirname "$0")/.." && pwd)"
+export ZSIM="${ZSIM:-$SIM/build/opt/zsim}"
+
+die() { echo "error: $*"; exit 1; }
+[ -f "$MANIFEST" ] || die "manifest not found: $MANIFEST"
+MANIFEST="$(cd "$(dirname "$MANIFEST")" && pwd)/$(basename "$MANIFEST")"
+DIR="$(dirname "$MANIFEST")"
+[ -x "$ZSIM" ] || die "ZSim not built: $ZSIM"
+[ -r "$MEMINFO" ] || die "cannot read $MEMINFO"
+cd "$SIM" || exit 1
+
+to_mb() { awk -v g="$1" 'BEGIN { printf "%d\n", g * 1024 }'; }
+BUDGET=$(to_mb "$BUDGET_GB"); OVERHEAD=$(to_mb "$OVERHEAD_GB"); RESERVE=$(to_mb "$RESERVE_GB")
+[ "$BUDGET" -gt 0 ] || die "BUDGET_GB must be > 0"
+[ "$MAX_JOBS" -ge 1 ] 2>/dev/null || die "MAX_JOBS must be >= 1"
+
+avail_mb() { awk '/^MemAvailable:/ { printf "%d\n", $2 / 1024 }' "$MEMINFO"; }
+
+# --- the runs, in order, with their charge in MB ------------------------------
+declare -A CHARGE
+while IFS=, read -r design cores model d K variant layout aff pim fp cfg rest; do
+    [ "$design" = design ] && continue
+    [ -z "$design" ] && continue
+    CHARGE["$cfg"]=$(awk -v b="$fp" -v o="$OVERHEAD" 'BEGIN { printf "%d\n", b / 1048576 + o }')
+done < <(tr -d '\r' < "$MANIFEST")
+[ "${#CHARGE[@]}" -gt 0 ] || die "no runs in $MANIFEST"
+
+ORDER=()
+if [ -f "$DIR/ranked.txt" ]; then
+    while read -r _ _ cfg; do [ -n "${CHARGE[$cfg]+x}" ] && ORDER+=("$cfg"); done < "$DIR/ranked.txt"
+fi
+if [ "${#ORDER[@]}" != "${#CHARGE[@]}" ]; then      # no or stale ranking: manifest order
+    ORDER=()
+    while IFS=, read -r design _ _ _ _ _ _ _ _ _ cfg _; do
+        [ "$design" = design ] || [ -z "$design" ] && continue
+        ORDER+=("$cfg")
+    done < <(tr -d '\r' < "$MANIFEST")
+fi
+
+stats_of() { sed -n 's/^ *stats = "\(.*\)";/\1/p' "$1"; }
+
+run_one() {
+    local cfg="$1" stats t0 t1 rc
+    stats=$(stats_of "$cfg")
+    mkdir -p "$(dirname "$stats")"
+    rm -f "$stats".*                                  # no stale results
+    t0=$(date +%s)
+    "$ZSIM" "$cfg" > "$stats.log" 2>&1
+    rc=$?; t1=$(date +%s)
+    if [ "$rc" = 0 ] && grep -q "ROI end" "$stats.log"; then
+        touch "$stats.done"
+        echo "done   $cfg ($((t1 - t0)) s)"
+    else
+        echo "FAILED $cfg (exit $rc, $((t1 - t0)) s; see $SIM/$stats.log)"
+    fi
+}
+
+# --- scheduler ------------------------------------------------------------------
+BASE=$(avail_mb)
+declare -A RUN_CHARGE                                  # pid -> charge
+PIDS=""                                               # running pids
+CHARGED=0; PEAK=0
+reap() {
+    local p
+    local keep=""
+    for p in $PIDS; do
+        if ! kill -0 "$p" 2>/dev/null; then
+            wait "$p" 2>/dev/null
+            CHARGED=$((CHARGED - RUN_CHARGE[$p])); unset "RUN_CHARGE[$p]"
+        else
+            keep="$keep $p"
+        fi
+    done
+    PIDS=$keep
+}
+
+echo "running ${#ORDER[@]} configs: budget ${BUDGET_GB} GB, at most $MAX_JOBS at once," \
+     "overhead ${OVERHEAD_GB} GB per run, keep ${RESERVE_GB} GB free (available now $((BASE / 1024)) GB)"
+for cfg in "${ORDER[@]}"; do
+    stats=$(stats_of "$cfg")
+    if [ -z "$stats" ]; then echo "FAILED $cfg (no stats path in config)"; continue; fi
+    if [ -f "$stats.done" ]; then echo "skip   $cfg (already done)"; continue; fi
+    need=${CHARGE[$cfg]}
+    [ "$need" -gt "$BUDGET" ] && need=$BUDGET     # too big for the budget: runs alone
+    waited=0
+    while :; do
+        reap
+        now=$(avail_mb); used=$((BASE - now)); [ "$used" -lt "$CHARGED" ] && used=$CHARGED
+        n=$(echo $PIDS | wc -w)
+        if [ "$((now - need))" -ge "$RESERVE" ] && [ "$n" -lt "$MAX_JOBS" ] &&
+           { [ "$n" = 0 ] || [ "$((used + need))" -le "$BUDGET" ]; }; then
+            break
+        fi
+        if [ "$n" = 0 ] && [ "$waited" = 0 ]; then
+            echo "wait   only $((now / 1024)) GB available, need $(((need + RESERVE) / 1024)) GB for $cfg"
+        fi
+        waited=1
+        sleep "$POLL"
+    done
+    run_one "$cfg" &
+    RUN_CHARGE[$!]=$need; PIDS="$PIDS $!"; CHARGED=$((CHARGED + need))
+    [ "$CHARGED" -gt "$PEAK" ] && PEAK=$CHARGED
+    echo "start  $cfg (charge $((need / 1024)).$(((need % 1024) * 10 / 1024)) GB, charged $((CHARGED / 1024)) GB, $((n + 1)) running)"
+done
+wait
+reap
+
+done_count=0
+for cfg in "${ORDER[@]}"; do
+    s=$(stats_of "$cfg"); [ -n "$s" ] && [ -f "$s.done" ] && done_count=$((done_count + 1))
+done
+echo "finished: $done_count of ${#ORDER[@]} configs done (peak charged $((PEAK / 1024)) GB)"
+[ "$done_count" = "${#ORDER[@]}" ]
 ```
+
+### New file: `simulator/tests/alignagg/test_step7_budget.sh`
+
+A fake ZSim (sleeps, then prints `ROI end`) and a fake `/proc/meminfo`; no real simulation.
 
 ```bash
-cd /DAMOV/simulator && nohup bash scripts/alignagg_run.sh config_files/main/runlist_small.txt 10 > sweep_small.log 2>&1 &
+#!/bin/bash
+# Unit tests for scripts/alignagg_run_budget.sh, with a fake ZSim (sleeps, then
+# prints "ROI end") and a fake /proc/meminfo. No real simulation is run.
+# usage (from simulator/): bash tests/alignagg/test_step7_budget.sh
+set -u
+SIM="$(cd "$(dirname "$0")/../.." && pwd)"
+SCRIPT="$SIM/scripts/alignagg_run_budget.sh"
+[ -f "$SCRIPT" ] || { echo "missing $SCRIPT"; exit 1; }
+W="$(mktemp -d "${TMPDIR:-/tmp}/budget_test.XXXXXX")"
+trap 'rm -rf "$W"' EXIT
+pass=0; fail=0
+ok()  { echo "PASS $1"; pass=$((pass + 1)); }
+bad() { echo "FAIL $1: $2"; fail=$((fail + 1)); }
+
+mkdir -p "$W/scripts" "$W/config_files/t"
+cp "$SCRIPT" "$W/scripts/"
+cat > "$W/fakezsim" <<'EOF'
+#!/bin/bash
+cfg="$1"
+s=$(sed -n 's/^ *sleep = \(.*\);/\1/p' "$cfg"); rc=$(sed -n 's/^ *rc = \(.*\);/\1/p' "$cfg")
+echo "S $(date +%s%N) $cfg" >> "$EVLOG"
+sleep "$s"
+echo "E $(date +%s%N) $cfg" >> "$EVLOG"
+[ "${rc:-0}" = 0 ] && echo "ROI end"
+exit "${rc:-0}"
+EOF
+chmod +x "$W/fakezsim"
+export ZSIM="$W/fakezsim" EVLOG="$W/events" POLL=0.05 OVERHEAD_GB=1 RESERVE_GB=10
+meminfo() { printf 'MemTotal: 131072000 kB\nMemAvailable: %d kB\n' $(($1 * 1048576)) > "$W/meminfo"; }
+export MEMINFO="$W/meminfo"
+
+# runs: name footprint_GB sleep_s [rc]
+mk() {  # tag then lines "name gb sleep rc"
+    local tag=$1; shift
+    mkdir -p "$W/config_files/$tag"
+    echo "design,cores,model,d,K,variant,layout,affinity,pim,footprint_bytes,cfg,stats,command" > "$W/config_files/$tag/manifest.csv"
+    local line name gb sl rc
+    for line in "$@"; do
+        read -r name gb sl rc <<< "$line"
+        printf 'sys = {};\nstats = "zsim_stats/%s/%s";\nsleep = %s;\nrc = %s;\n' "$tag" "$name" "$sl" "${rc:-0}" \
+            > "$W/config_files/$tag/$name.cfg"
+        awk -v n="$name" -v g="$gb" -v t="$tag" 'BEGIN { printf "host,1,m,1,1,dense,cm,thread-id,0,%.0f,config_files/%s/%s.cfg,zsim_stats/%s/%s,cmd\n", g * 1073741824, t, n, t, n }' \
+            >> "$W/config_files/$tag/manifest.csv"
+    done
+}
+# peak of (sum of charges of runs running at once), from the event log; charge = gb + 1
+peak() {  # tag
+    awk -v man="$W/config_files/$1/manifest.csv" '
+        BEGIN { while ((getline l < man) > 0) { split(l, f, ","); if (f[1] != "design") ch[f[11]] = f[10] / 1073741824 + 1 } }
+        { ev[NR] = $1; ts[NR] = $2; cf[NR] = $3 }
+        END {
+            n = NR
+            for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++) if (ts[j] < ts[i]) {
+                t = ts[i]; ts[i] = ts[j]; ts[j] = t; t = ev[i]; ev[i] = ev[j]; ev[j] = t; t = cf[i]; cf[i] = cf[j]; cf[j] = t }
+            cur = 0; pk = 0; maxn = 0; k = 0
+            for (i = 1; i <= n; i++) {
+                if (ev[i] == "S") { cur += ch[cf[i]]; k++ } else { cur -= ch[cf[i]]; k-- }
+                if (cur > pk) pk = cur; if (k > maxn) maxn = k
+            }
+            printf "%.2f %d\n", pk, maxn
+        }' "$EVLOG"
+}
+cd "$W" || exit 1
+
+# T1: budget respected, all runs done
+meminfo 120; rm -f "$EVLOG"
+mk t1 "a 13 0.6" "b 13 0.6" "c 6 0.5" "d 6 0.5" "e 3 0.3" "f 3 0.3" "g 2 0.3" "h 1 0.2" "i 1 0.2" "j 0.5 0.2"
+out=$(bash scripts/alignagg_run_budget.sh config_files/t1/manifest.csv 20 16 2>&1); rc=$?
+read -r pk mx <<< "$(peak t1)"
+if [ $rc = 0 ] && echo "$out" | grep -q "finished: 10 of 10" && awk -v p="$pk" 'BEGIN { exit !(p <= 20) }'; then
+    ok "T1 budget 20 GB: 10/10 done, peak $pk GB at once ($mx runs)"
+else bad "T1" "rc=$rc peak=$pk; $(echo "$out" | tail -n 2)"; fi
+
+# T2: MAX_JOBS respected
+rm -f "$EVLOG"; rm -rf zsim_stats/t1
+bash scripts/alignagg_run_budget.sh config_files/t1/manifest.csv 1000 3 > /dev/null 2>&1
+read -r pk mx <<< "$(peak t1)"
+[ "$mx" -le 3 ] && ok "T2 MAX_JOBS 3: at most $mx at once" || bad "T2" "$mx at once"
+
+# T3: finished runs are skipped
+rm -f "$EVLOG"
+out=$(bash scripts/alignagg_run_budget.sh config_files/t1/manifest.csv 20 16 2>&1)
+[ "$(echo "$out" | grep -c '^skip')" = 10 ] && [ ! -s "$EVLOG" ] && ok "T3 rerun skips the 10 done runs" || bad "T3" "$(echo "$out" | tail -n 2)"
+
+# T4: order from ranked.txt is followed (strict order, budget lets one run at a time)
+mk t4 "x 1 0.1" "y 1 0.1" "z 1 0.1"
+printf '9 small config_files/t4/z.cfg\n8 small config_files/t4/x.cfg\n7 small config_files/t4/y.cfg\n' > config_files/t4/ranked.txt
+rm -f "$EVLOG"
+bash scripts/alignagg_run_budget.sh config_files/t4/manifest.csv 2 16 > /dev/null 2>&1
+o=$(awk '$1 == "S" { sub(/.*\//, "", $3); sub(/\.cfg$/, "", $3); printf "%s", $3 }' "$EVLOG")
+[ "$o" = zxy ] && ok "T4 order from ranked.txt (z x y)" || bad "T4" "order $o"
+
+# T5: a run larger than the budget runs alone, then the rest
+mk t5 "huge 50 0.4" "s1 1 0.2" "s2 1 0.2"
+rm -f "$EVLOG"
+out=$(bash scripts/alignagg_run_budget.sh config_files/t5/manifest.csv 20 16 2>&1); rc=$?
+first_end=$(awk '$1 == "E" && $3 ~ /huge/ { print $2 }' "$EVLOG")
+s_start=$(awk '$1 == "S" && $3 ~ /s[12]/ { print $2 }' "$EVLOG" | sort -n | head -n 1)
+[ $rc = 0 ] && [ -n "$first_end" ] && [ "$s_start" -gt "$first_end" ] && ok "T5 over-budget run (50 GB) ran alone" || bad "T5" "rc=$rc"
+
+# T6: low available memory: waits until memory is freed elsewhere
+mk t6 "m 5 0.1"
+meminfo 12; rm -f "$EVLOG"
+( sleep 1; meminfo 120 ) &
+t0=$(date +%s%N)
+out=$(bash scripts/alignagg_run_budget.sh config_files/t6/manifest.csv 20 16 2>&1)
+st=$(awk '$1 == "S" { print $2 }' "$EVLOG")
+wait
+if echo "$out" | grep -q "^wait" && [ $(( (st - t0) / 1000000 )) -ge 900 ] && echo "$out" | grep -q "finished: 1 of 1"; then
+    ok "T6 waits while only 12 GB available (needs 6 + 10 reserve), starts after"
+else bad "T6" "$(echo "$out" | head -n 3)"; fi
+
+# T7: memory really used elsewhere counts against the budget. p (charge 5) runs; b (charge 8)
+# waits for p by charge (5 + 8 > 12); at 0.15 s 11 GB disappear elsewhere. When p ends, b starts
+# alone. q (charge 2) would fit by charges (8 + 2 <= 12) but not by measured use (11 + 2 > 12),
+# so it must wait for b to end.
+mk t7 "p 4 0.4" "b 7 0.4" "q 1 0.1"
+meminfo 120; rm -f "$EVLOG"
+( sleep 0.15; meminfo 109 ) &
+out=$(bash scripts/alignagg_run_budget.sh config_files/t7/manifest.csv 12 16 2>&1)
+wait
+be=$(awk '$1 == "E" && $3 ~ /\/b\.cfg/ { print $2 }' "$EVLOG"); qs=$(awk '$1 == "S" && $3 ~ /\/q\.cfg/ { print $2 }' "$EVLOG")
+[ -n "$qs" ] && [ -n "$be" ] && [ "$qs" -gt "$be" ] && echo "$out" | grep -q "finished: 3 of 3" \
+    && ok "T7 measured use (11 GB elsewhere) + charge 2 > 12 GB: q waits for b" || bad "T7" "b end $be q start $qs"
+
+# T8: a failed run is reported and the exit code is non-zero
+mk t8 "ok1 1 0.1" "bad 1 0.1 2"
+meminfo 120
+out=$(bash scripts/alignagg_run_budget.sh config_files/t8/manifest.csv 20 16 2>&1); rc=$?
+echo "$out" | grep -q "^FAILED config_files/t8/bad.cfg (exit 2" && [ $rc != 0 ] && echo "$out" | grep -q "finished: 1 of 2" \
+    && ok "T8 failure reported, exit $rc" || bad "T8" "rc=$rc $(echo "$out" | tail -n 2)"
+
+echo "$pass passed, $fail failed"
+[ "$fail" = 0 ]
 ```
 
-Look at memory a few times in the first half hour (available should stay above 15 GB):
+### Step 7e unit tests (8 checks, about 7 s)
+
+| Test | Checks |
+|---|---|
+| T1 | budget 20 GB, 10 runs of 1.5–14 GB charge: all done, never more than 20 GB charged at once |
+| T2 | `MAX_JOBS` 3: never more than 3 at once |
+| T3 | second start skips the 10 finished runs and runs nothing |
+| T4 | order taken from `ranked.txt` |
+| T5 | a 51 GB run with a 20 GB budget runs alone, the others after it |
+| T6 | with only 12 GB available it waits (6 GB charge + 10 GB reserve), then starts once memory is freed |
+| T7 | 11 GB taken elsewhere during the sweep: a run that fits by charges but not by measured use waits |
+| T8 | a failed run is reported, exit code non-zero |
+
+Checked here: 8/8 pass, three times in a row. Each of three planted bugs (no measured-use check,
+no budget check, no reserve check) makes at least one test fail.
+
+#### Run (inside the container, after 7d-1 and 7d-2)
+
+**7e-1. Unit tests:**
 
 ```bash
-grep -c "^done" sweep_big.log sweep_small.log; grep FAILED sweep_*.log; awk '/MemAvailable/ {printf "available %.1f GB\n", $2 / 1048576}' /proc/meminfo
+cd /DAMOV/simulator && bash tests/alignagg/test_step7_budget.sh
 ```
 
-If available memory ever falls below 10 GB, stop the small list
-(`pkill -f "xargs -P 10"`: the simulations already running finish, no new ones start) and
-restart it later with fewer jobs.
+Expect `8 passed, 0 failed`.
+
+**7e-2. Start the sweep** (nothing else from the sweep should be running):
+
+```bash
+cd /DAMOV/simulator && nohup bash scripts/alignagg_run_budget.sh config_files/main/manifest.csv 68 > sweep.log 2>&1 &
+```
+
+**Progress, any time:**
+
+```bash
+grep -c "^done" sweep.log; grep FAILED sweep.log; tail -n 3 sweep.log; awk '/MemAvailable/ {printf "available %.1f GB\n", $2 / 1048576}' /proc/meminfo
+```
+
+The `start` lines show the charge of each run and the total charged. To stop starting new runs
+(the ones going finish): `pkill -f alignagg_run_budget.sh`. Starting the same command again later
+continues where it stopped.
+
+When the log ends with `finished: ...`:
+
+```bash
+bash tests/alignagg/check_step5.sh config_files/main/manifest.csv > check_main.txt; tail -n 30 check_main.txt
+```
 
 
 ---

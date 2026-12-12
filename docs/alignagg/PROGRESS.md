@@ -15,7 +15,7 @@ this branch under `workloads/fedavg/`, identical to the guide.
 | 3 | Ramulator local/remote vault counters + first ZSim smoke test | Done | Ramulator unit test (3 runs) + ZSim smoke test (S1–S5) | 2026-12-12 |
 | 4 | Extensions: fold-on-arrival and sparse top-k | Done | 411 + 392 + 919 checks + 4 end-to-end; 2 ZSim smoke runs | 2026-12-12 |
 | 5 | Register the workload with DAMOV-SIM (config generator, runner, checker) | Done | 38 unit checks (bash); 8-run ZSim mini-sweep (C1–C5); prefetcher fix at 4/16/32/64 cores; DDR4 host smoke run | 2026-12-12 |
-| 6 | Remote-vault penalty actually applied; correct for 64 NDP cores | Waiting for you | Ramulator test (6 runs, T1–T6) + ZSim runs at 4/32/64 cores | — |
+| 6 | Remote-vault penalty actually applied; correct for 64 NDP cores | Done | Ramulator test (6 runs, T1–T6) + ZSim runs at 4/32/64 cores | 2026-12-12 |
 | 7 | Run the sweep | Not started | — | — |
 | 8 | Extract metrics and energy, fill in the paper | Not started | — | — |
 
@@ -248,7 +248,7 @@ not guaranteed to run on core t.
   remote `-`, checksum 499500.027068. (Rerun of smoke5 + pf with the prefetcher fix also again
   8/8 + 2/2 and PASSED.)
 
-### Step 6: Remote-vault penalty, 64 NDP cores (Waiting for you)
+### Step 6: Remote-vault penalty, 64 NDP cores (Done)
 
 - **Found:** DAMOV's `HMC_Memory::send` computes hops (6×6 mesh, 6 cycles/hop read, 5 write) into
   `req.hops`, but nothing reads it: `networkOverhead = true` had no effect, remote accesses cost
@@ -273,7 +273,21 @@ not guaranteed to run on core t.
 - **Your run 6a, attempt 3 (2026-12-12): PASSED.** `STEP 6 RAMULATOR TESTS PASSED` (64 on/off, 32 on,
   4 on: 6/6 each; average remote penalty 18.225 / 17.978 / 19.025 ns; host fingerprints identical)
   and `STEP 3 RAMULATOR TESTS PASSED`. Cycle counts now match the cloud session exactly.
-- **Your run 6b (ZSim, NDP at 4/32/64 cores vs Step 5 no-penalty runs):** _pending_
+- **Your run 6b (2026-12-12): PASSED.** 6 of 6 runs, `STEP 5 RUN CHECK PASSED`, all checksums 499500.027068.
+  | run (tiny, K = 8, dense) | remote | cycles, no penalty (Step 5) | cycles, with penalty | penalty ns |
+  |---|---|---|---|---|
+  | ndp_cm, 4 cores | 0.9688 | 6,067,715 | 9,928,643 (+64%) | 19.40 |
+  | ndp_aa, 4 cores | 0.8747 | 6,787,888 | 9,948,883 (+47%) | 20.51 |
+  | ndp_cm, 32 cores | 0.9689 | 918,404 | 1,488,866 (+62%) | 18.13 |
+  | ndp_aa, 32 cores | 0.0079 | 888,032 | 898,070 (+1%) | 21.12 |
+  | ndp_cm, 64 cores | 0.9689 | — | 789,309 | 18.12 |
+  | ndp_aa, 64 cores | 0.0124 | — | 648,182 | 20.07 |
+  - The penalty now costs time: client-major +62% at 32 cores, ALIGNAGG +1%.
+  - ALIGNAGG vs client-major (same core count): 1.66× faster at 32 cores, 1.22× at 64, equal at 4
+    (with T < 32 cores ALIGNAGG is mostly remote too, 1 − T/32).
+  - 64 cores: ALIGNAGG stays local (0.0124), so the core-c-at-vault-c%32 mapping works.
+  - Cycles = largest per-core `cycles` in `zsim.out`; the tiny model is small, so fixed costs
+    weigh more than at real sizes.
 
 ## Environment
 
@@ -288,10 +302,11 @@ not guaranteed to run on core t.
 ## Open issues
 
 - Fold timings include the arrival writes (dense does not); a write-only calibration run may be needed when comparing times (Step 8).
-- 64 NDP cores with 32 vaults: handled in Step 6 (core c at vault c % 32); waiting for your run.
+- 64 NDP cores with 32 vaults: handled in Step 6 (core c at vault c % 32); verified (ALIGNAGG 0.0124 remote at 64 cores).
 - Paper text: the remote penalty is hop-dependent (4.8 ns/hop read, 4.0 ns/hop write, ≈ 18 ns average), not a constant [t]; report the formula and `remote_penalty_ns_avg`.
 - ResNet-50 with K = 128 needs about 13 GB; configurations will be scaled down (Step 7).
 - DAMOV prints no energy directly; an energy model is needed (Step 8).
 - Host DDR4 is DAMOV's 1-channel, 4 GB config; Table I gives no channel count (state it in the paper). Footprints above 4 GB wrap around in Ramulator (only the largest configs).
 - ~~ZSim stream prefetcher race~~ fixed in Step 5 part 2 (verified at 4/16/32/64 cores).
+- Without the penalty ALIGNAGG at 4 cores was 12% slower than client-major (6.79M vs 6.07M cycles); with it they are equal. Look at this at real sizes in Step 7.
 - Sparse ALIGNAGG showed 4.5% remote at the tiny size; recheck at real model sizes (Step 7).

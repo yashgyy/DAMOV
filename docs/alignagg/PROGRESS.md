@@ -265,7 +265,14 @@ not guaranteed to run on core t.
   after the edits; `4 pim on` passes 6/6, but `64 pim on` hangs after Ramulator starts (here it
   takes 0.1 s). No gdb in the container. Test updated: the send-retry loop now stops after
   1,000,000 cycles with a `STUCK:` line, and phase progress is printed.
-- **Your run 6a, attempt 2:** _pending_
+- **Your run 6a, attempt 2:** `STUCK: core 16 -> vault 16` at 64 and 32 cores, with the stuck request
+  already answered. Cause: Edit 6's new code was added next to the old `receive` check instead
+  of replacing it, so every NDP request was put in the vault queue twice and `send()` reported
+  "refused" while a copy had been accepted. Fix: delete the second `receive` check (and a
+  leftover Step 3 comment in the host branch). Guide: Edit 6 now has a `grep -c "receive(req)"` = 1 check.
+- **Your run 6a, attempt 3 (2026-12-12): PASSED.** `STEP 6 RAMULATOR TESTS PASSED` (64 on/off, 32 on,
+  4 on: 6/6 each; average remote penalty 18.225 / 17.978 / 19.025 ns; host fingerprints identical)
+  and `STEP 3 RAMULATOR TESTS PASSED`. Cycle counts now match the cloud session exactly.
 - **Your run 6b (ZSim, NDP at 4/32/64 cores vs Step 5 no-penalty runs):** _pending_
 
 ## Environment

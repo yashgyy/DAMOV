@@ -3912,6 +3912,16 @@ Add directly after it:
           ? network_delay_cycles.value() * clk_ns() / remote_total : 0.0;
 ```
 
+**Edit 6 replaces the old `receive` check; it must not be added next to it.** If the file calls
+`receive` twice, every NDP request enters the vault queue twice and `send()` reports "refused"
+for a request that was in fact accepted; the Step 6 test then stops with `STUCK: ...`. Check:
+
+```bash
+grep -c "receive(req)" simulator/ramulator/HMC_Memory.h
+```
+
+must print `1`.
+
 Position check: Edits 5 and 6 are both inside `if(pim_mode_enabled){` in `send`; Edit 6's
 `network_delay_cycles += hops;` must come right after the `receive` check, before the
 `if (req.type == Request::Type::READ) {` counting block.

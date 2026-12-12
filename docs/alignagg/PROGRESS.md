@@ -334,7 +334,7 @@ not guaranteed to run on core t.
 - **Your run 7d + 7e-1 (2026-12-12): PASSED.** After the `locality.h` fix the 1-core ResNet-18
   K = 128 run stays flat at 6.0 GB (available 113.6 → 113.9 GB over 3 min; 119.6 GB after exit),
   i.e. its footprint and nothing more (before: +1.6 GB/min). Budget-runner tests 8/8 pass.
-- **Your run 7e-2 (sweep under 68 GB):** _pending_
+- **Your run 7e-2 (sweep under 68 GB): running.** Started 2026-12-12; after ~2.5 h: 5 done, 16 running, 555 waiting, no failures; ~53–56 GB used. 1-core host ResNet-18 K = 128 fold2 took 57 min. Multi-core runs are not faster to simulate than 1-core (calibration: host 63 s at 1 core, 34–83 s at 4–64), so the split script's 1-core ×3 weight underestimates them; revised total estimate ~12–20 h.
 
 ### Step 8: Metrics and energy (Waiting for you)
 

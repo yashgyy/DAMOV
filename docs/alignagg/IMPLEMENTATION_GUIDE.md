@@ -4500,6 +4500,85 @@ ones are correct.
 Send the outputs of 7c-2 and 7c-3. The memory numbers decide how many runs go in parallel when
 the sweep restarts. Runs without a `.done` file (all of them so far) are simply run again.
 
+**Your run 7c (2026-12-12): PASSED.** The failing configuration ran 5 minutes without an
+assertion (the only `Panic` line is the harness reacting to `timeout`'s kill). Calibration
+`host_pref` before → after the fix: 1 core 52419344 → 52419344 (identical); 4 cores 14733335 →
+14706377; 16 cores 9612388 → 9590546; 64 cores 9728471 → 9721325 (all within 0.23%). Earlier
+conclusions stand.
+
+### 7d. Memory: turn off DAMOV's locality monitor (found in run 7c)
+
+**What 7c-2 showed.** One ResNet-18 K = 128 run took about 6 GB in its first 30 s (its 6.0 GB
+footprint, written before the ROI), then kept growing by about 1.6 GB per minute (11.7 GB after
+4.5 minutes, still growing). **Cause:** in 1-core runs only (`zinfo->numCores == 1`,
+`ooo_core.cpp` lines 357–359 and 401), DAMOV's `locality` class (`simulator/src/locality.*`)
+records every load and store address, up to 2·10⁸ of them, in a vector and several maps, and
+`finish()` then builds more maps from them. For our long streaming runs this is 15–30 GB per
+1-core run, and the 1-core runs come first in both run lists (they are the longest), so several
+ran together in run 7b. The locality numbers (`spatialLocality`, `temporalLocality` in
+`zsim.out`) are DAMOV's workload characterisation; this study does not use them, and they do
+not affect timing.
+
+**Edit: `simulator/src/locality.h`** (line 31)
+
+Find:
+
+```cpp
+  unsigned max_instructions = 200000000;
+```
+
+Replace with:
+
+```cpp
+  /* ALIGNAGG: was 200000000. Off: in 1-core runs this records every load/store address (vector +
+   * maps), many GB for our large streams; the locality stats are not used and timing is unaffected. */
+  unsigned max_instructions = 0;
+```
+
+With 0, `push_address` returns at once and `finish()` reports 0 for both locality numbers
+(`get_*_locality` return 0 when nothing was recorded).
+
+#### Run (inside the container)
+
+**7d-1. Rebuild ZSim:**
+
+```bash
+cd /DAMOV/simulator && sh scripts/compile.sh z
+```
+
+**7d-2. Check memory now stays flat** (same configuration, 3 minutes). Available memory should
+drop by about 6–7 GB in the first 30 s and then stay level:
+
+```bash
+timeout 180 build/opt/zsim config_files/main/host_pref/1/resnet18_K128_dense.cfg > pf_fix_check.log 2>&1 &
+```
+
+```bash
+for i in $(seq 7); do sleep 30; awk -v t="$(date +%T)" '/MemAvailable/ {printf "%s available %.1f GB\n", t, $2 / 1048576}' /proc/meminfo; done
+```
+
+**7d-3. Restart the sweep** (only if 7d-2 stayed level). Each run now needs about its footprint
+plus 1 GB: at most 14 GB in the big list (ResNet-50 K = 128 dense, 13.1 GB) and at most 5 GB in
+the small list (most far less). 3 big + 10 small at once is at most about 92 GB of the 125 GB:
+
+```bash
+cd /DAMOV/simulator && nohup bash scripts/alignagg_run.sh config_files/main/runlist_big.txt 3 > sweep_big.log 2>&1 &
+```
+
+```bash
+cd /DAMOV/simulator && nohup bash scripts/alignagg_run.sh config_files/main/runlist_small.txt 10 > sweep_small.log 2>&1 &
+```
+
+Look at memory a few times in the first half hour (available should stay above 15 GB):
+
+```bash
+grep -c "^done" sweep_big.log sweep_small.log; grep FAILED sweep_*.log; awk '/MemAvailable/ {printf "available %.1f GB\n", $2 / 1048576}' /proc/meminfo
+```
+
+If available memory ever falls below 10 GB, stop the small list
+(`pkill -f "xargs -P 10"`: the simulations already running finish, no new ones start) and
+restart it later with fewer jobs.
+
 
 ---
 

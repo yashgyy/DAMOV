@@ -16,7 +16,7 @@ this branch under `workloads/fedavg/`, identical to the guide.
 | 4 | Extensions: fold-on-arrival and sparse top-k | Done | 411 + 392 + 919 checks + 4 end-to-end; 2 ZSim smoke runs | 2026-12-12 |
 | 5 | Register the workload with DAMOV-SIM (config generator, runner, checker) | Done | 38 unit checks (bash); 8-run ZSim mini-sweep (C1–C5); prefetcher fix at 4/16/32/64 cores; DDR4 host smoke run | 2026-12-12 |
 | 6 | Remote-vault penalty actually applied; correct for 64 NDP cores | Done | Ramulator test (6 runs, T1–T6) + ZSim runs at 4/32/64 cores | 2026-12-12 |
-| 7 | Run the sweep | Waiting for you (7c prefetcher fix, then restart 7b) | checker C1–C5 on every batch | — |
+| 7 | Run the sweep | Waiting for you (7d memory fix, then restart the sweep) | checker C1–C5 on every batch | — |
 | 8 | Extract metrics and energy, fill in the paper | Waiting for you (8a metrics tool) | 26 checks + run on `cal` | — |
 
 The plan was renumbered on 2026-12-12: Step 2 ("verify mapping and pinning") was split into
@@ -187,6 +187,7 @@ not guaranteed to run on core t.
 | 2026-12-12 | Host memory DDR4-2400 (DAMOV's `DDR4-config.cfg`), NDP memory HMC; generator default `--host-mem ddr4` | your decision: follow the paper's Table I |
 | 2026-12-12 | Expected ALIGNAGG remote fraction is `1 − min(T, 32)/32`, not 0, for T < 32 NDP cores | with fewer cores than vaults, cores must also process vaults that have no core |
 | 2026-12-12 | Fix the prefetcher's stale `wbAcc.reqCycle` (use it only when the record is valid) | a bug, not a model choice: the value was uninitialised stack data; keeps DAMOV's prefetcher model otherwise unchanged |
+| 2026-12-12 | Turn off DAMOV's locality monitor (`locality.h` max_instructions = 0) | it used 15–30 GB per 1-core run; its spatial/temporal locality stats are not used here and do not affect timing |
 
 ### Step 5: Register the workload with DAMOV-SIM (Done)
 
@@ -314,7 +315,16 @@ not guaranteed to run on core t.
     earlier than the timing record's. Fix (guide 7c): use `wbAcc.reqCycle` only when
     `wbAcc.isValid()`; assertion now prints the values. Syntax-checked here.
   - Memory per big run to be measured (7c-2) before the sweep restarts with fewer parallel runs.
-- **Your run 7c (rebuild, failing config 5 min, memory, recheck `cal` host_pref):** _pending_
+- **Your run 7c (2026-12-12): PASSED.** Failing config ran 5 min without assertion. `cal`
+  host_pref cycles before → after: 1 core identical (52419344); 4/16/64 cores within 0.23%
+  (14.73M → 14.71M, 9.61M → 9.59M, 9.73M → 9.72M). Earlier conclusions stand.
+  - Memory: the 1-core ResNet-18 K = 128 run used 6 GB after 30 s (its footprint), then grew
+    ~1.6 GB/min (11.7 GB at 4.5 min). Cause: DAMOV's locality monitor (`locality.*`) records
+    every address in 1-core runs (up to 2·10⁸, vector + maps; 15–30 GB). 1-core runs are first in
+    both lists, which explains 104 GB in run 7b. Fix (guide 7d): `max_instructions = 0` in
+    `locality.h` (locality stats unused; no effect on timing).
+  - Restart plan: big list 3 jobs, small list 10 jobs (≤ ~92 GB worst case).
+- **Your run 7d (rebuild, memory flat check, restart sweep):** _pending_
 
 ### Step 8: Metrics and energy (Waiting for you)
 
@@ -344,6 +354,6 @@ not guaranteed to run on core t.
 - DAMOV prints no energy directly; an energy model is needed (Step 8).
 - Host DDR4 is DAMOV's 1-channel, 4 GB config; Table I gives no channel count (state it in the paper). Footprints above 4 GB wrap around in Ramulator (only the largest configs).
 - ~~ZSim stream prefetcher race~~ fixed in Step 5 part 2 (verified at 4/16/32/64 cores).
-- ZSim stream prefetcher stale timing record (assertion in `host_pref` big runs): fixed in 7c, to be verified; recheck whether earlier `host_pref` cycles change.
+- ~~ZSim stream prefetcher stale timing record~~ fixed in 7c (verified; `cal` host_pref cycles unchanged at 1 core, within 0.23% otherwise).
 - Without the penalty ALIGNAGG at 4 cores was 12% slower than client-major (6.79M vs 6.07M cycles); with it they are equal. Look at this at real sizes in Step 7.
 - Sparse ALIGNAGG showed 4.5% remote at the tiny size; recheck at real model sizes (Step 7).

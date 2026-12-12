@@ -28,7 +28,9 @@ class locality{
   std::vector<request> requests;
 
   long counter = 0;
-  unsigned max_instructions = 200000000;
+  /* ALIGNAGG: was 200000000. Off: in 1-core runs this records every load/store address (vector +
+   * maps), many GB for our large streams; the locality stats are not used and timing is unaffected. */
+  unsigned max_instructions = 0;
   
   float spatial_locality_score = 0;
   uint64_t addr_id = 0;

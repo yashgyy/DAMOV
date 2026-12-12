@@ -84,6 +84,12 @@ int main(int argc, char **argv) {
     std::vector<Sent> sent;
     sent.reserve(100000);
     auto tick = [&]() { mem.tick(); now++; };
+    auto answered = [&]() { size_t n = 0; for (auto &s : sent) if (s.delivered >= 0) n++; return n; };
+    auto progress = [&](const char *what) {
+        std::fprintf(stderr, "  [%s: %zu requests sent, %zu answered, cycle %ld]\n",
+                     what, sent.size(), answered(), now);
+        std::fflush(stderr);
+    };
     auto issue = [&](int c, int v, bool write) {
         sent.push_back(Sent(c, v, write));
         size_t id = sent.size() - 1;
@@ -92,7 +98,16 @@ int main(int argc, char **argv) {
             sent[id].done_vault = r.depart_hmc;
         };
         Request req(addr_in_vault(v, rnd() % 4), write ? Request::Type::WRITE : Request::Type::READ, cb, c);
-        while (!mem.send(req)) tick();
+        long waited = 0;
+        while (!mem.send(req)) {
+            tick();
+            if (++waited == 1000000) {   // a vault that never accepts work: report, do not hang
+                std::fprintf(stderr, "STUCK: core %d -> vault %d (%s) refused for %ld cycles "
+                             "(request %zu, cycle %ld, %zu answered so far)\n", c, v,
+                             write ? "write" : "read", waited, id, now, (size_t)answered());
+                std::exit(3);
+            }
+        }
         sent[id].issued = now;
     };
     auto drain = [&]() {
@@ -113,14 +128,17 @@ int main(int argc, char **argv) {
                 for (int i = 0; i < 5000 && sent[id].delivered < 0; i++) tick();
             }
     size_t phaseA_end = sent.size();
+    progress("phase A done");
 
     // Phase B: many requests in flight at once (every core reads all 32 vaults
     // back to back), so a local response must not wait behind a remote one.
     size_t phaseB_begin = sent.size();
     for (int c = 0; c < cores; c++)
         for (int k = 0; k < VAULTS; k++) issue(c, (c * 7 + k * 13) % VAULTS, false);
+    progress("phase B sent");
     drain();
     size_t phaseB_end = sent.size();
+    progress("phase B drained");
 
     mem.finish();
     Stats_ramulator::statlist.printall();

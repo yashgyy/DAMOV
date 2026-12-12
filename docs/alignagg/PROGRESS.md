@@ -261,7 +261,11 @@ not guaranteed to run on core t.
   (64 / 32 / 4 cores); host latencies identical with the flag on/off; Step 3 tests still pass.
   5 planted bugs caught (original DAMOV code, old origin, head-of-line delivery, off-by-one
   delay, missing stat).
-- **Your run 6a (unit tests):** _pending_
+- **Your run 6a, attempt 1 (2026-12-12):** edits all in place (position check OK), library rebuilt
+  after the edits; `4 pim on` passes 6/6, but `64 pim on` hangs after Ramulator starts (here it
+  takes 0.1 s). No gdb in the container. Test updated: the send-retry loop now stops after
+  1,000,000 cycles with a `STUCK:` line, and phase progress is printed.
+- **Your run 6a, attempt 2:** _pending_
 - **Your run 6b (ZSim, NDP at 4/32/64 cores vs Step 5 no-penalty runs):** _pending_
 
 ## Environment

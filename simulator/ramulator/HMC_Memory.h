@@ -36,6 +36,10 @@ protected:
   ScalarStat memory_footprint;
   VectorStat incoming_requests_per_channel;
   VectorStat incoming_read_reqs_per_channel;
+  // ALIGNAGG: PIM requests to the requesting core's home vault (local) or another vault (remote)
+  VectorStat local_vault_requests;
+  VectorStat remote_vault_requests;
+  ScalarStat remote_vault_fraction;
   ScalarStat physical_page_replacement;
   ScalarStat maximum_internal_bandwidth;
   ScalarStat maximum_link_bandwidth;
@@ -247,6 +251,25 @@ public:
             .name("incoming_read_reqs_per_channel")
             .desc("Number of incoming read requests to each DRAM channel")
             .precision(0)
+            ;
+
+        // ALIGNAGG: home vault of PIM core c is c % (number of vaults)
+        local_vault_requests
+            .init(configs.get_core_num())
+            .name("local_vault_requests")
+            .desc("PIM mode: requests from each core to its home vault (coreid % vaults)")
+            .precision(0)
+            ;
+        remote_vault_requests
+            .init(configs.get_core_num())
+            .name("remote_vault_requests")
+            .desc("PIM mode: requests from each core to any other vault")
+            .precision(0)
+            ;
+        remote_vault_fraction
+            .name("remote_vault_fraction")
+            .desc("PIM mode: remote / (local + remote) vault requests")
+            .precision(6)
             ;
         ramulator_active_cycles
             .name("ramulator_active_cycles")
@@ -741,6 +764,15 @@ public:
             ++incoming_requests_per_channel[req.addr_vec[int(HMC::Level::Vault)]];
             ++mem_req_count;
 
+            // ALIGNAGG: local vs remote vault accounting
+            if (coreid >= 0 && coreid < long(local_vault_requests.size())) {
+                int num_vaults = spec->org_entry.count[int(HMC::Level::Vault)];
+                if (req.addr_vec[int(HMC::Level::Vault)] == coreid % num_vaults)
+                    ++local_vault_requests[coreid];
+                else
+                    ++remote_vault_requests[coreid];
+            }
+
             return true;
         }
         else{
@@ -810,6 +842,12 @@ public:
       req_queue_length_avg = req_queue_length_sum.value() / dram_cycles;
       read_req_queue_length_avg = read_req_queue_length_sum.value() / dram_cycles;
       write_req_queue_length_avg = write_req_queue_length_sum.value() / dram_cycles;
+
+      // ALIGNAGG: fraction of PIM requests that left the core's home vault
+      double local_total = local_vault_requests.total();
+      double remote_total = remote_vault_requests.total();
+      remote_vault_fraction = (local_total + remote_total > 0)
+          ? remote_total / (local_total + remote_total) : 0.0;
     }
 
     long page_allocator(long addr, int coreid) {

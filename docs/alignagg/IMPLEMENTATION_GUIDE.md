@@ -1257,3 +1257,545 @@ core-id mode fails 103 checks in T2.
 - The ZSim config must have exactly T cores (DAMOV's config generator sets
   `cores = THREADS`), otherwise threads may land on cores ≥ T and the run is reported BROKEN.
 - The check itself is confirmed inside ZSim in Step 3, together with the vault counters.
+
+---
+
+## Step 3: Vault counters in Ramulator, and the first ZSim simulation
+
+**Goal:** measure, inside the simulator, how many memory requests each PIM core sends to
+its own vault versus other vaults, and use that in a first real simulation to confirm two
+things the previous steps assume:
+
+1. an address goes to vault `(addr >> 8) & 31`, so ALIGNAGG's data is where Step 1 put it;
+2. with `AFFINITY=1`, each ALIGNAGG thread really works on its own core's vault (Step 2).
+
+The counters are also the paper's "R% of operand reads are remote" metric, so they will be
+used again in the sweep.
+
+**Definition:** PIM core `c`'s home vault is `c % 32`. A request is *local* if it targets the
+home vault of the core that sent it, otherwise *remote*. Using `c % 32` also covers 64 cores
+(two cores per vault), matching the work split in `fedavg.c`.
+
+### Files
+
+| Action | File |
+|---|---|
+| Edit (4 places) | `simulator/ramulator/HMC_Memory.h` |
+| Add | `simulator/tests/alignagg/test_step3_ramulator.cpp` (Ramulator unit test, no ZSim) |
+| Add | `simulator/tests/alignagg/Makefile` |
+| Add | `simulator/tests/alignagg/smoke_step3.sh` (ZSim smoke test) |
+
+### Edits to `simulator/ramulator/HMC_Memory.h`
+
+All four edits only add lines. Each shows the existing line(s) to find, then what to add.
+
+**Edit 1: declare the counters.** After the line
+`  VectorStat incoming_read_reqs_per_channel;` (around line 38), add:
+
+```cpp
+  // ALIGNAGG: PIM requests to the requesting core's home vault (local) or another vault (remote)
+  VectorStat local_vault_requests;
+  VectorStat remote_vault_requests;
+  ScalarStat remote_vault_fraction;
+```
+
+**Edit 2: initialise them.** In the constructor, right after the block that ends with
+
+```cpp
+            .desc("Number of incoming read requests to each DRAM channel")
+            .precision(0)
+            ;
+```
+
+(around line 250, just before `ramulator_active_cycles`), add:
+
+```cpp
+
+        // ALIGNAGG: home vault of PIM core c is c % (number of vaults)
+        local_vault_requests
+            .init(configs.get_core_num())
+            .name("local_vault_requests")
+            .desc("PIM mode: requests from each core to its home vault (coreid % vaults)")
+            .precision(0)
+            ;
+        remote_vault_requests
+            .init(configs.get_core_num())
+            .name("remote_vault_requests")
+            .desc("PIM mode: requests from each core to any other vault")
+            .precision(0)
+            ;
+        remote_vault_fraction
+            .name("remote_vault_fraction")
+            .desc("PIM mode: remote / (local + remote) vault requests")
+            .precision(6)
+            ;
+```
+
+**Edit 3: count each request.** In `send()`, inside `if(pim_mode_enabled){ ... }`, find
+
+```cpp
+            ++incoming_requests_per_channel[req.addr_vec[int(HMC::Level::Vault)]];
+            ++mem_req_count;
+
+            return true;
+        }
+        else{
+```
+
+(around line 741; this exact sequence, followed by `else{`, appears only once) and insert
+between `++mem_req_count;` and `return true;`:
+
+```cpp
+            // ALIGNAGG: local vs remote vault accounting
+            if (coreid >= 0 && coreid < long(local_vault_requests.size())) {
+                int num_vaults = spec->org_entry.count[int(HMC::Level::Vault)];
+                if (req.addr_vec[int(HMC::Level::Vault)] == coreid % num_vaults)
+                    ++local_vault_requests[coreid];
+                else
+                    ++remote_vault_requests[coreid];
+            }
+```
+
+Only accepted requests are counted (a request the vault queue refuses is retried by ZSim
+and counted when accepted), and only in PIM mode; the host path is untouched.
+
+**Edit 4: compute the fraction.** At the end of `finish()`, after
+
+```cpp
+      write_req_queue_length_avg = write_req_queue_length_sum.value() / dram_cycles;
+```
+
+add:
+
+```cpp
+
+      // ALIGNAGG: fraction of PIM requests that left the core's home vault
+      double local_total = local_vault_requests.total();
+      double remote_total = remote_vault_requests.total();
+      remote_vault_fraction = (local_total + remote_total > 0)
+          ? remote_total / (local_total + remote_total) : 0.0;
+```
+
+<details><summary>All four edits as one diff</summary>
+
+```diff
+diff --git a/simulator/ramulator/HMC_Memory.h b/simulator/ramulator/HMC_Memory.h
+index 4ea9239..72a4c59 100755
+--- a/simulator/ramulator/HMC_Memory.h
++++ b/simulator/ramulator/HMC_Memory.h
+@@ -36,6 +36,10 @@ protected:
+   ScalarStat memory_footprint;
+   VectorStat incoming_requests_per_channel;
+   VectorStat incoming_read_reqs_per_channel;
++  // ALIGNAGG: PIM requests to the requesting core's home vault (local) or another vault (remote)
++  VectorStat local_vault_requests;
++  VectorStat remote_vault_requests;
++  ScalarStat remote_vault_fraction;
+   ScalarStat physical_page_replacement;
+   ScalarStat maximum_internal_bandwidth;
+   ScalarStat maximum_link_bandwidth;
+@@ -248,6 +252,25 @@ public:
+             .desc("Number of incoming read requests to each DRAM channel")
+             .precision(0)
+             ;
++
++        // ALIGNAGG: home vault of PIM core c is c % (number of vaults)
++        local_vault_requests
++            .init(configs.get_core_num())
++            .name("local_vault_requests")
++            .desc("PIM mode: requests from each core to its home vault (coreid % vaults)")
++            .precision(0)
++            ;
++        remote_vault_requests
++            .init(configs.get_core_num())
++            .name("remote_vault_requests")
++            .desc("PIM mode: requests from each core to any other vault")
++            .precision(0)
++            ;
++        remote_vault_fraction
++            .name("remote_vault_fraction")
++            .desc("PIM mode: remote / (local + remote) vault requests")
++            .precision(6)
++            ;
+         ramulator_active_cycles
+             .name("ramulator_active_cycles")
+             .desc("The total number of cycles that the DRAM part is active (serving R/W)")
+@@ -741,6 +764,15 @@ public:
+             ++incoming_requests_per_channel[req.addr_vec[int(HMC::Level::Vault)]];
+             ++mem_req_count;
+ 
++            // ALIGNAGG: local vs remote vault accounting
++            if (coreid >= 0 && coreid < long(local_vault_requests.size())) {
++                int num_vaults = spec->org_entry.count[int(HMC::Level::Vault)];
++                if (req.addr_vec[int(HMC::Level::Vault)] == coreid % num_vaults)
++                    ++local_vault_requests[coreid];
++                else
++                    ++remote_vault_requests[coreid];
++            }
++
+             return true;
+         }
+         else{
+@@ -810,6 +842,12 @@ public:
+       req_queue_length_avg = req_queue_length_sum.value() / dram_cycles;
+       read_req_queue_length_avg = read_req_queue_length_sum.value() / dram_cycles;
+       write_req_queue_length_avg = write_req_queue_length_sum.value() / dram_cycles;
++
++      // ALIGNAGG: fraction of PIM requests that left the core's home vault
++      double local_total = local_vault_requests.total();
++      double remote_total = remote_vault_requests.total();
++      remote_vault_fraction = (local_total + remote_total > 0)
++          ? remote_total / (local_total + remote_total) : 0.0;
+     }
+ 
+     long page_allocator(long addr, int coreid) {
+```
+
+</details>
+
+### `simulator/tests/alignagg/test_step3_ramulator.cpp`
+
+```cpp
+// test_step3_ramulator.cpp: unit tests for Step 3 (Ramulator vault counters).
+// Drives Ramulator's HMC model directly through RamulatorWrapper, without ZSim.
+// usage: ./test_step3_ramulator CORES MODE(pim|host) CONFIG
+// Build and run all cases: make test
+#include "RamulatorWrapper.h"
+#include "Request.h"
+#include "StatType.h"
+
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace ramulator;
+
+static const int VAULTS = 32;     // HMC_4GB in HMC-config.cfg
+static int g_pass = 0, g_fail = 0;
+#define CHECK(cond, ...) do {                                          \
+        if (cond) { g_pass++; }                                        \
+        else { g_fail++; std::printf("  FAIL %s:%d: ", __FILE__, __LINE__); \
+               std::printf(__VA_ARGS__); std::printf("\n"); }          \
+    } while (0)
+
+// Read a stat from Ramulator's stats file. Vector stats print a total on the
+// header line, then one line per element.
+struct Stat { double total = -1; std::vector<double> elem; };
+static Stat read_stat(const std::string &file, const std::string &name, int n) {
+    std::ifstream in(file);
+    std::string line;
+    Stat s;
+    while (std::getline(in, line)) {
+        std::istringstream ls(line);
+        std::string key, val;
+        ls >> key >> val;
+        if (key != "ramulator." + name) continue;
+        s.total = std::atof(val.c_str());
+        for (int i = 0; i < n && std::getline(in, line); i++) {
+            std::istringstream es(line);
+            std::string idx, v;
+            es >> idx >> v;
+            s.elem.push_back(std::atof(v.c_str()));
+        }
+        break;
+    }
+    return s;
+}
+
+static unsigned g_seed = 777;
+static unsigned rnd() { g_seed = g_seed * 1103515245u + 12345u; return g_seed >> 8; }
+
+// An address in vault v: (addr >> 8) & 31 == v; other bits random (below 4 GB).
+static long addr_in_vault(int v, int line) {
+    long high = rnd() & ((1L << 19) - 1);           // bits 13..31
+    return (high << 13) | ((long)v << 8) | ((long)line << 6);
+}
+
+int main(int argc, char **argv) {
+    if (argc < 4) {
+        std::fprintf(stderr, "usage: %s CORES MODE(pim|host) HMC_CONFIG\n", argv[0]);
+        return 2;
+    }
+    int cores = std::atoi(argv[1]);
+    bool pim = std::string(argv[2]) == "pim";
+    std::string stats = std::string("step3_") + argv[1] + "_" + argv[2] + ".stats";
+    std::printf("Ramulator vault counters: cores=%d mode=%s\n", cores, pim ? "pim" : "host");
+
+    Stats_ramulator::statlist.output(stats);
+    RamulatorWrapper mem(argv[3], cores, 64, pim, false, "step3", false);
+    auto cb = [](Request &) {};
+
+    // Every core sends reads to every vault (1-3 per vault, every cache line of
+    // the 256 B block), plus writes: one to its home vault, two to another vault.
+    std::vector<double> exp_local(cores, 0), exp_remote(cores, 0), exp_vault(VAULTS, 0);
+    auto issue = [&](int c, int v, Request::Type type) {
+        Request req(addr_in_vault(v, rnd() % 4), type, cb, c);
+        while (!mem.send(req)) mem.tick();
+        exp_vault[v]++;
+        if (v == c % VAULTS) exp_local[c]++; else exp_remote[c]++;
+    };
+    for (int c = 0; c < cores; c++) {
+        for (int v = 0; v < VAULTS; v++)
+            for (int n = 0; n < 1 + (c + v) % 3; n++) issue(c, v, Request::Type::READ);
+        issue(c, c % VAULTS, Request::Type::WRITE);
+        issue(c, (c + 5) % VAULTS, Request::Type::WRITE);
+        issue(c, (c + 5) % VAULTS, Request::Type::WRITE);
+    }
+    for (int i = 0; i < 200000; i++) mem.tick();
+    mem.finish();
+    Stats_ramulator::statlist.printall();
+
+    Stat chan = read_stat(stats, "incoming_requests_per_channel", VAULTS);
+    Stat loc = read_stat(stats, "local_vault_requests", cores);
+    Stat rem = read_stat(stats, "remote_vault_requests", cores);
+    Stat frac = read_stat(stats, "remote_vault_fraction", 0);
+
+    // T1: the counters exist in the stats file.
+    std::printf("T1 counters are reported\n");
+    CHECK(loc.total >= 0 && rem.total >= 0 && frac.total >= 0,
+          "missing stats: local=%g remote=%g fraction=%g", loc.total, rem.total, frac.total);
+    CHECK((int)loc.elem.size() == cores && (int)rem.elem.size() == cores,
+          "expected %d per-core entries, got %zu/%zu", cores, loc.elem.size(), rem.elem.size());
+
+    // T2: address-to-vault mapping is (addr >> 8) & 31 (the Step 1 assumption).
+    std::printf("T2 vault mapping (addr >> 8) & 31\n");
+    int bad_vaults = 0;
+    for (int v = 0; v < VAULTS && v < (int)chan.elem.size(); v++)
+        if (chan.elem[v] != exp_vault[v]) bad_vaults++;
+    CHECK((int)chan.elem.size() == VAULTS && bad_vaults == 0,
+          "%d vaults received a different number of requests than addressed", bad_vaults);
+
+    if (pim) {
+        // T3: per-core local/remote counts, home vault = core % 32 (also for 64 cores).
+        std::printf("T3 local/remote per core\n");
+        int bad = 0;
+        for (int c = 0; c < cores && c < (int)loc.elem.size() && c < (int)rem.elem.size(); c++)
+            if (loc.elem[c] != exp_local[c] || rem.elem[c] != exp_remote[c]) {
+                if (bad++ < 3)
+                    std::printf("  core %d: local %g (exp %g) remote %g (exp %g)\n", c,
+                                loc.elem[c], exp_local[c], rem.elem[c], exp_remote[c]);
+            }
+        CHECK(bad == 0, "%d cores with wrong local/remote counts", bad);
+
+        // T4: fraction = remote / (local + remote).
+        std::printf("T4 remote fraction\n");
+        double L = 0, R = 0;
+        for (int c = 0; c < cores; c++) { L += exp_local[c]; R += exp_remote[c]; }
+        CHECK(std::fabs(frac.total - R / (L + R)) < 1e-5,
+              "fraction %g, expected %g", frac.total, R / (L + R));
+    } else {
+        // T5: in host (non-PIM) mode, nothing is counted.
+        std::printf("T5 host mode counts nothing\n");
+        CHECK(loc.total == 0 && rem.total == 0 && frac.total == 0,
+              "host mode counted local=%g remote=%g fraction=%g", loc.total, rem.total, frac.total);
+    }
+
+    std::printf("%d checks passed, %d failed\n", g_pass, g_fail);
+    return g_fail != 0;
+}
+```
+
+### `simulator/tests/alignagg/Makefile`
+
+Indented lines must start with a **tab**.
+
+```make
+# Step 3 unit tests: Ramulator vault counters.
+# Needs simulator/ramulator/libramulator.so (built by: sh scripts/compile.sh r).
+RAM     := ../../ramulator
+CONFIG  := ../../ramulator-configs/HMC-config.cfg
+CXX     ?= g++
+CXXFLAGS := -std=c++11 -O2 -w -include cstdint -I$(RAM)
+
+test_step3_ramulator: test_step3_ramulator.cpp $(RAM)/libramulator.so
+	$(CXX) $(CXXFLAGS) -o $@ $< -L$(RAM) -lramulator -Wl,-rpath,$(abspath $(RAM))
+
+test: test_step3_ramulator
+	./test_step3_ramulator 32 pim $(CONFIG)
+	./test_step3_ramulator 64 pim $(CONFIG)
+	./test_step3_ramulator 4 host $(CONFIG)
+	@echo "STEP 3 RAMULATOR TESTS PASSED"
+
+clean:
+	rm -f test_step3_ramulator step3_*.stats
+
+.PHONY: test clean
+```
+
+### `simulator/tests/alignagg/smoke_step3.sh`
+
+```bash
+#!/bin/bash
+# Step 3 smoke test: run FedAvg in DAMOV-SIM's PIM model and check vault locality.
+#
+# Runs three simulations (32 PIM cores, d=1M, K=8 by default):
+#   aa_core    ALIGNAGG, work chosen by core id   (the real configuration)
+#   cm         client-major baseline
+#   aa_thread  ALIGNAGG, work chosen by thread id (diagnostic: is Step 2 needed?)
+# and checks the affinity report, the checksums and Ramulator's remote_vault_fraction.
+#
+# usage (inside the container, from simulator/): bash tests/alignagg/smoke_step3.sh
+# override sizes with: T=32 D=1000000 K=8 bash tests/alignagg/smoke_step3.sh
+set -u
+
+SIM="$(cd "$(dirname "$0")/../.." && pwd)"
+REPO="$(cd "$SIM/.." && pwd)"
+ZSIM="${ZSIM:-$SIM/build/opt/zsim}"
+BIN="$REPO/workloads/fedavg/fedavg"
+OUT="zsim_stats/alignagg_smoke"
+CFG="config_files/alignagg_smoke"
+T="${T:-32}"; D="${D:-1000000}"; K="${K:-8}"
+
+[ -x "$ZSIM" ] || { echo "ZSim not built: $ZSIM (run: sh scripts/compile.sh)"; exit 1; }
+[ -x "$BIN" ]  || { echo "fedavg not built: $BIN (run: make in workloads/fedavg)"; exit 1; }
+cd "$SIM" || exit 1
+mkdir -p "$OUT" "$CFG"
+
+# run NAME LAYOUT AFFINITY
+run() {
+    local name="$1" cfg="$CFG/$1.cfg"
+    rm -f "$OUT/$name".*          # never read results left over from an earlier run
+    sed -e "s|NUMBER_CORES|$T|g" \
+        -e "s|STATS_PATH|$OUT/$name|g" \
+        -e "s|COMMAND_STRING|\"$BIN $T $2 $D $K $3\";|g" \
+        templates/template_pim_ooo.cfg > "$cfg"
+    echo "== $name: fedavg $T $2 $D $K $3   (log: $SIM/$OUT/$name.log)"
+    if ! "$ZSIM" "$cfg" > "$OUT/$name.log" 2>&1; then
+        echo "   zsim exited with an error; see the log"
+    fi
+}
+
+# Remote fraction from Ramulator's stats, or "missing".
+frac() {
+    local f="$OUT/$1.ramulator.stats" v=""
+    [ -f "$f" ] && v=$(awk '$1=="ramulator.remote_vault_fraction"{print $2}' "$f")
+    echo "${v:-missing}"
+}
+checksum() { grep -o 'checksum=[0-9.]*' "$OUT/$1.log" 2>/dev/null | head -1; }
+
+FAIL=0
+check() {  # check DESCRIPTION CONDITION...
+    local desc="$1"; shift
+    if "$@"; then echo "   PASS  $desc"; else echo "   FAIL  $desc"; FAIL=1; fi
+}
+less_than()    { [ "$1" != missing ] && awk -v a="$1" -v b="$2" 'BEGIN{exit !(a < b)}'; }
+greater_than() { [ "$1" != missing ] && awk -v a="$1" -v b="$2" 'BEGIN{exit !(a > b)}'; }
+nonempty_equal() { [ -n "$1" ] && [ "$1" = "$2" ]; }
+
+run aa_core   1 1
+run cm        0 0
+run aa_thread 1 0
+
+A=$(frac aa_core); C=$(frac cm); X=$(frac aa_thread)
+echo
+echo "== Results"
+check "S1 ROI reached in all runs" \
+      grep -q "ROI end" "$OUT/aa_core.log" "$OUT/cm.log" "$OUT/aa_thread.log"
+check "S2 ALIGNAGG prints 'affinity: OK' (each thread on its own core, no migration)" \
+      grep -q "affinity: OK" "$OUT/aa_core.log"
+check "S3 checksums match: ALIGNAGG $(checksum aa_core) / client-major $(checksum cm)" \
+      nonempty_equal "$(checksum aa_core)" "$(checksum cm)"
+check "S4 ALIGNAGG remote_vault_fraction < 0.10 (got $A)" less_than "$A" 0.10
+check "S5 client-major remote_vault_fraction > 0.85 (got $C, ideal 31/32 = 0.97)" greater_than "$C" 0.85
+echo
+echo "   diagnostic: ALIGNAGG with thread-id work split: remote_vault_fraction = $X"
+echo "   (much higher than S4 means ZSim did not put thread t on core t, so Step 2 was needed)"
+grep -m1 "slot map" "$OUT/aa_core.log" | sed 's/^/   aa_core /'
+echo
+if [ "$FAIL" = 0 ]; then echo "STEP 3 SMOKE TEST PASSED"; else echo "STEP 3 SMOKE TEST FAILED"; fi
+exit "$FAIL"
+```
+
+### How to run Step 3 (inside the container)
+
+**3a. Rebuild Ramulator and run its unit test:**
+
+```bash
+cd /DAMOV/simulator && sh scripts/compile.sh r
+```
+
+```bash
+cd /DAMOV/simulator/tests/alignagg && make clean && make test
+```
+
+Pass condition: three runs, each ending `N checks passed, 0 failed`, then
+`STEP 3 RAMULATOR TESTS PASSED`.
+
+| Test | Cases | What it checks |
+|---|---|---|
+| T1 | 32 PIM, 64 PIM, 4 host | the three new stats appear in Ramulator's stats file, one entry per core |
+| T2 | all | every request sent to an address with `(addr >> 8) & 31 = v` (random high bits, all four cache lines of the 256 B block) arrives at vault v: **confirms Step 1's mapping inside Ramulator** |
+| T3 | 32 and 64 PIM | each core's local and remote counts equal the requests it sent (reads and writes; for 64 cores, cores 32–63 have home vault c − 32) |
+| T4 | 32 and 64 PIM | `remote_vault_fraction` = remote / (local + remote) |
+| T5 | host | nothing is counted outside PIM mode |
+
+Checked against: unmodified Ramulator (T1, T3/T4 fail: counters missing), and a planted bug
+using `coreid` instead of `coreid % 32` as the home vault (passes for 32 cores, fails T3/T4
+for 64 cores, which is why both are tested).
+
+**3b. Rebuild ZSim, then run the smoke test:**
+
+```bash
+cd /DAMOV/simulator && sh scripts/compile.sh z
+```
+
+If ZSim was never built in this container (`/DAMOV/simulator/build/opt/zsim` missing), run
+the full build instead: `sh scripts/compile.sh`.
+
+```bash
+cd /DAMOV/workloads/fedavg && make fedavg
+```
+
+```bash
+cd /DAMOV/simulator && bash tests/alignagg/smoke_step3.sh
+```
+
+The script runs three simulations with 32 PIM cores, d = 1,000,000, K = 8 (sizes can be
+changed with `T=… D=… K=…` in front of the command). It writes configs to
+`simulator/config_files/alignagg_smoke/` and results to
+`simulator/zsim_stats/alignagg_smoke/` (`*.log` = program and ZSim output,
+`*.ramulator.stats` = the counters).
+
+| Run | Command run inside ZSim |
+|---|---|
+| `aa_core` | `fedavg 32 1 1000000 8 1`: ALIGNAGG, work by core id |
+| `cm` | `fedavg 32 0 1000000 8 0`: client-major baseline |
+| `aa_thread` | `fedavg 32 1 1000000 8 0`: ALIGNAGG, work by thread id (diagnostic only) |
+
+| Check | Condition | Meaning |
+|---|---|---|
+| S1 | `ROI end` in all three logs | the measured region ran to completion |
+| S2 | `affinity: OK` in `aa_core` | every thread had its own core in 0..31 and never moved |
+| S3 | same checksum for `aa_core` and `cm` | correct results inside the simulator |
+| S4 | `aa_core` remote fraction < 0.10 | ALIGNAGG's operands really are local |
+| S5 | `cm` remote fraction > 0.85 | the baseline really is spread (ideal 31/32 ≈ 0.97) |
+
+Pass condition: `STEP 3 SMOKE TEST PASSED`. Also note the diagnostic line: if the
+`aa_thread` fraction is far above `aa_core`'s, ZSim did not place thread t on core t, which
+confirms Step 2 was necessary.
+
+The script's logic was tested with a fake ZSim (correct run passes; too-high ALIGNAGG
+fraction, too-low baseline fraction, missing stats file, `affinity: BROKEN`, and missing ZSim
+binary each fail as they should). The real simulation can only run in the container.
+
+**3c. Fix file ownership** (host shell, since the container created files as root):
+
+```bash
+sudo chown -R neardata_fedavg:"$(id -gn neardata_fedavg)" /home/neardata_fedavg/DAMOV
+```
+
+### Notes
+
+- A small remote fraction for ALIGNAGG is expected rather than exactly 0: the `alpha` array,
+  OpenMP's shared runtime data and the stack are not placed per vault. They are tiny next to
+  the K × d operands.
+- The 0.10 and 0.85 thresholds are sanity bounds for this smoke test, not results. The sweep
+  reports the measured fractions.
+- If S4 fails while S2 passes, the vault mapping differs from `(addr >> 8) & 31` in this
+  build (for example a different `addressing_type` or `maxblock` in `HMC-config.cfg`).

@@ -180,7 +180,7 @@ not guaranteed to run on core t.
 | 2026-12-12 | Sparse ALIGNAGG: max(T, 32) buckets, bucket = the slot owning the index's block; each bucket in a per-vault arena | every pair and every `w` update local; no barriers; same ownership as dense |
 | 2026-12-12 | Sparse client-major: split each client's list, barrier per client | natural baseline that stays race-free without atomics |
 | 2026-12-12 | Test Ramulator through `RamulatorWrapper` in a standalone C++ program | checks the counters and the vault mapping without needing ZSim |
-| 2026-12-12 | Own config generator (`alignagg_configs.py`) instead of DAMOV's `generate_config_files.py` | DAMOV's is Python 2 only, has fixed core counts, and cannot set layout, affinity or NDP options per run |
+| 2026-12-12 | Own config generator (`alignagg_configs.sh`) instead of DAMOV's `generate_config_files.py` | DAMOV's needs Python, has fixed core counts, and cannot set layout, affinity or NDP options per run |
 | 2026-12-12 | NDP configs set `networkOverhead = true`; instruction limits raised to 2·10¹¹ | remote vault accesses must pay the hop latency; the templates' 10⁹ cuts large runs short |
 | 2026-12-12 | Step 5 tools in bash + sed + POSIX awk, no Python | Python cannot be used on the host or in the container |
 | 2026-12-12 | Expected ALIGNAGG remote fraction is `1 − min(T, 32)/32`, not 0, for T < 32 NDP cores | with fewer cores than vaults, cores must also process vaults that have no core |
@@ -188,8 +188,8 @@ not guaranteed to run on core t.
 ### Step 5: Register the workload with DAMOV-SIM (Waiting for you)
 
 - **Prepared:** 2026-12-12. Four new files, no existing file changed:
-  `simulator/scripts/alignagg_configs.py`, `simulator/scripts/alignagg_run.sh`,
-  `simulator/tests/alignagg/check_step5.py`, `simulator/tests/alignagg/test_step5_configs.py`.
+  `simulator/scripts/alignagg_configs.sh`, `simulator/scripts/alignagg_run.sh`,
+  `simulator/tests/alignagg/check_step5.sh`, `simulator/tests/alignagg/test_step5_configs.sh`.
 - Verified in the cloud session: 28/28 unit checks pass (Python 3). Runner tested with a
   fake ZSim running the real `fedavg` over 24 configs (2 jobs): all done; rerun skipped
   all 24; checker PASSED; a forced crash makes the runner exit 1 and the checker report C1/C2.

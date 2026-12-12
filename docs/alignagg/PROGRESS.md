@@ -1,48 +1,86 @@
 # ALIGNAGG on DAMOV-SIM: Progress
 
 Tracks where the implementation stands. The code and tests for each step are in
-[`IMPLEMENTATION_GUIDE.md`](IMPLEMENTATION_GUIDE.md).
+[`IMPLEMENTATION_GUIDE.md`](IMPLEMENTATION_GUIDE.md). Reference copies of all code are on
+this branch under `workloads/fedavg/`, identical to the guide.
 
-**Status key:** Not started · In progress · Waiting for you · Done
+**Status key:** Not started · Waiting for you · Done
 
 ## Steps
 
 | # | Step | Status | Tests | Done on |
 |---|---|---|---|---|
-| 1 | Dense FedAvg workload: client-major and ALIGNAGG layouts | Waiting for you | `make test` → 411 checks + end-to-end | — |
-| 2 | Verify the address-to-vault mapping and thread-to-core pinning in ZSim | Not started | — | — |
-| 3 | Extensions: fold-on-arrival and sparse top-k | Not started | — | — |
-| 4 | Register the workload with DAMOV-SIM (command file, configs) | Not started | — | — |
-| 5 | Remote-access accounting and 64-core mapping in Ramulator | Not started | — | — |
-| 6 | Run the sweep | Not started | — | — |
-| 7 | Extract metrics and energy, fill in the paper | Not started | — | — |
+| 1 | Dense FedAvg workload: client-major and ALIGNAGG layouts | Done | 411 checks + end-to-end | 2026-12-12 |
+| 2 | Choose ALIGNAGG work by the core a thread runs on (`getcpu`) | Waiting for you | 411 + 392 checks + end-to-end | — |
+| 3 | Ramulator local/remote vault counters + first ZSim smoke test | Not started | — | — |
+| 4 | Extensions: fold-on-arrival and sparse top-k | Not started | — | — |
+| 5 | Register the workload with DAMOV-SIM (command file, configs) | Not started | — | — |
+| 6 | 64-core NDP mapping in the hop model | Not started | — | — |
+| 7 | Run the sweep | Not started | — | — |
+| 8 | Extract metrics and energy, fill in the paper | Not started | — | — |
+
+The plan was renumbered on 2026-12-12: Step 2 ("verify mapping and pinning") was split into
+Step 2 (fix thread-to-core assignment in the workload) and Step 3 (Ramulator counters and
+the first simulation that checks both), after reading ZSim's scheduler showed thread t is
+not guaranteed to run on core t.
 
 ## Step log
 
-### Step 1: Dense FedAvg workload
+### Step 1: Dense FedAvg workload (Done)
 
-- **Prepared:** 2026-12-10. Code and tests written, and verified in the cloud session:
-  `411 checks passed, 0 failed`, end-to-end checksums match.
-- **Planted-bug check:** a block placed in the wrong vault fails 4 checks; skipping units
-  when T < 32 fails 90 checks. The tests catch both.
-- **Reference files on this branch:** `workloads/fedavg/` (identical to the guide).
-- **Your local run:** _pending: paste the last lines of `make test` here._
+- **Prepared:** 2026-12-10. Verified in the cloud session: `411 checks passed, 0 failed`,
+  end-to-end checksums match. Planted bugs caught (wrong vault: 4 checks fail; skipped
+  units when T < 32: 90 checks fail).
+- **Your run (2026-12-12, inside container `damov_neardata_fedavg`):**
+
+  ```
+  411 checks passed, 0 failed
+  STEP 1 TESTS PASSED
+  END-TO-END: checksums match
+  ```
+
 - **Changes made:**
   - Added `workloads/fedavg/fedavg.c`
   - Added `workloads/fedavg/test_step1.c`
   - Added `workloads/fedavg/Makefile`
+- **Issue hit:** VS Code could not save files (`EACCES`), because the Docker container runs
+  as root and had created root-owned files. Fixed with `sudo chown -R` on the host. See
+  "Working environment" in the guide.
+
+### Step 2: Choose work by core id (Waiting for you)
+
+- **Prepared:** 2026-12-12. Verified in the cloud session: Step 1 tests still
+  `411 passed`, Step 2 `392 checks passed, 0 failed`, both end-to-end checks pass, no
+  compiler warnings. Planted bug caught (unit chosen by thread id in core-id mode:
+  103 checks fail).
+- **Your run:** _pending: paste the last lines of `make test` here._
+- **Changes:**
+  - Replaced `workloads/fedavg/fedavg.c` (`AFFINITY` argument, `getcpu`, affinity report)
+  - Added `workloads/fedavg/test_step2.c`
+  - Replaced `workloads/fedavg/Makefile` (runs all tests)
 
 ## Decisions
 
 | Date | Decision | Reason |
 |---|---|---|
-| 2026-12-10 | Keep DAMOV's default address mapping (`RoCoBaVa`) and build ALIGNAGG's unit regions from 256 B blocks with vault bits = p | needs no simulator change, and leaves the baselines exactly as DAMOV defines them |
+| 2026-12-10 | Keep DAMOV's default address mapping (`RoCoBaVa`) and build ALIGNAGG's unit regions from 256 B blocks with vault bits = p | needs no simulator change and leaves the baselines exactly as DAMOV defines them |
 | 2026-12-10 | Use DAMOV's existing NoC hop model (`sim.networkOverhead`) as the remote-access penalty | it already exists; no new penalty code |
 | 2026-12-10 | Compile with `-march=x86-64` (SSE2 only) | the Pin version ZSim uses may not decode AVX |
+| 2026-12-12 | Under ZSim, choose ALIGNAGG work by the core a thread runs on (raw `getcpu` system call), not by OpenMP thread id | ZSim assigns cores in wake-up order; it intercepts `getcpu` and returns the simulated core |
+| 2026-12-12 | Client-major baseline keeps the plain OpenMP split | it represents the natural layout without any placement awareness |
+
+## Environment
+
+- Server `moore`, repo at `/home/neardata_fedavg/DAMOV`, mounted at `/DAMOV` in Docker
+  container `damov_neardata_fedavg`. Edit on the host (VS Code), build and run in the
+  container.
+- After running anything in the container, run
+  `sudo chown -R neardata_fedavg:"$(id -gn neardata_fedavg)" /home/neardata_fedavg/DAMOV`
+  on the host if VS Code reports permission errors.
 
 ## Open issues
 
-- Thread t must run on core t inside ZSim (to be verified in Step 2).
-- 64 NDP cores with 32 vaults: the hop model assumes one core per vault (to be fixed in Step 5).
-- ResNet-50 with K = 128 needs about 13 GB; the configurations will be scaled down in Step 6.
-- DAMOV prints no energy directly; an energy model is needed in Step 7.
+- Inside ZSim: confirm `affinity: OK` and near-zero remote accesses for ALIGNAGG (Step 3).
+- 64 NDP cores with 32 vaults: the hop model assumes one core per vault (Step 6).
+- ResNet-50 with K = 128 needs about 13 GB; configurations will be scaled down (Step 7).
+- DAMOV prints no energy directly; an energy model is needed (Step 8).

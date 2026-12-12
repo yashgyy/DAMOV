@@ -340,7 +340,7 @@ not guaranteed to run on core t.
     for), so it can be restarted with a higher limit (40) without duplicating runs; test T9;
     handover checked here with a fake ZSim. Also corrected the guide: stop only the runner's main
     process (`pkill -o -f`), since plain `pkill -f` also kills the helpers that write `.done`.
-- **Your run 7f (stop old runner's main process, new runner, limit 40):** _pending_
+- **Your run 7f (2026-12-12): PASSED.** New runner adopted all 16 running simulations (charged 56 GB) and started 4 more (20 running, charged 66 GB of 68); available 71 GB, load 28 on 96 CPUs; 5 done, no failures. Memory budget is now the limit while the big runs go; more run at once when the small configs come.
 
 ### Step 8: Metrics and energy (Waiting for you)
 

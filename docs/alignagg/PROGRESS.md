@@ -142,7 +142,11 @@ not guaranteed to run on core t.
   refilling (72 checks fail), refill with the wrong client (72), sparse buckets ignoring
   the row split for T > 32 (13), arena in the wrong vault (4), off-by-one in
   `gen_block` (73). Smoke-script changes checked with the fake ZSim for V = 0, 1, 2.
-- **Your run 4a (unit tests):** _pending_
+- **Your run 4a, attempt 1 (2026-12-12): build FAILED**: `'AFFINITY_CORE_ID' undeclared`.
+  Cause: Edit 2 replaced the `AFFINITY` enum line instead of adding the `VARIANT` line
+  after it. Fix: restore `enum { AFFINITY_THREAD_ID = 0, AFFINITY_CORE_ID = 1 };`. Guide
+  updated with a `grep` check.
+- **Your run 4a, attempt 2:** _pending_
 - **Your run 4b (ZSim, fold: `V=1 PARAM=2`):** _pending_
 - **Your run 4b (ZSim, sparse: `V=2 PARAM=1`):** _pending_
 - **Changes:**

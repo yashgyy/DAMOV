@@ -1900,11 +1900,15 @@ Replace with:
 enum { AFFINITY_THREAD_ID = 0, AFFINITY_CORE_ID = 1 };
 ```
 
-Add right after it:
+Add right after it (keep the `AFFINITY` line; the result is three `enum` lines):
 
 ```c
 enum { VARIANT_DENSE = 0, VARIANT_FOLD = 1, VARIANT_SPARSE = 2 };
 ```
+
+Check: `grep -n "^enum" workloads/fedavg/fedavg.c` must show the `LAYOUT`, `AFFINITY` and
+`VARIANT` enums. If the `AFFINITY` line is missing, the build fails with
+`'AFFINITY_CORE_ID' undeclared`.
 
 **Edit 3: the extension code.** Find the line
 

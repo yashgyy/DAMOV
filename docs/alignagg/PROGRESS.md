@@ -14,7 +14,7 @@ this branch under `workloads/fedavg/`, identical to the guide.
 | 2 | Choose ALIGNAGG work by the core a thread runs on (`getcpu`) | Done | 411 + 392 checks + end-to-end | 2026-12-12 |
 | 3 | Ramulator local/remote vault counters + first ZSim smoke test | Done | Ramulator unit test (3 runs) + ZSim smoke test (S1–S5) | 2026-12-12 |
 | 4 | Extensions: fold-on-arrival and sparse top-k | Done | 411 + 392 + 919 checks + 4 end-to-end; 2 ZSim smoke runs | 2026-12-12 |
-| 5 | Register the workload with DAMOV-SIM (config generator, runner, checker) | Done | 38 unit checks (bash); 8-run ZSim mini-sweep (C1–C5); prefetcher fix at 4/16/32/64 cores | 2026-12-12 |
+| 5 | Register the workload with DAMOV-SIM (config generator, runner, checker) | Done (part 3 waiting) | 38 unit checks (bash); 8-run ZSim mini-sweep (C1–C5); prefetcher fix at 4/16/32/64 cores; DDR4 host smoke run | 2026-12-12 |
 | 6 | 64-core NDP mapping in the hop model | Not started | — | — |
 | 7 | Run the sweep | Not started | — | — |
 | 8 | Extract metrics and energy, fill in the paper | Not started | — | — |
@@ -184,6 +184,7 @@ not guaranteed to run on core t.
 | 2026-12-12 | NDP configs set `networkOverhead = true`; instruction limits raised to 2·10¹¹ | remote vault accesses must pay the hop latency; the templates' 10⁹ cuts large runs short |
 | 2026-12-12 | Step 5 tools in bash + sed + POSIX awk, no Python | Python cannot be used on the host or in the container |
 | 2026-12-12 | Fix the prefetcher race in ZSim (accept a GETS fill that is invalidated at once; keep it out of the filter cache) rather than drop `host_pref` or change the workload | the host+prefetcher baseline is in the paper; the fix matches what hardware does and changes nothing for designs without a prefetcher |
+| 2026-12-12 | Host memory DDR4-2400 (DAMOV's `DDR4-config.cfg`), NDP memory HMC; generator default `--host-mem ddr4` | your decision: follow the paper's Table I |
 | 2026-12-12 | Expected ALIGNAGG remote fraction is `1 − min(T, 32)/32`, not 0, for T < 32 NDP cores | with fewer cores than vaults, cores must also process vaults that have no core |
 
 ### Step 5: Register the workload with DAMOV-SIM (Done)
@@ -240,6 +241,9 @@ not guaranteed to run on core t.
   All checksums 499500.027068. `GETSInvRace`: 0 for host, ndp_cm and ndp_aa (no prefetcher, as
   expected); host_pref 0 at 4 cores, 1 at 16, 10 at 32, 1 at 64. The race is rare, so the fix
   does not noticeably change timing.
+- **Part 3 (2026-12-12): host memory DDR4-2400** (your decision: follow the paper). Generator
+  default `--host-mem ddr4`; tests updated (38/38; reverting the default fails T2).
+- **Your run, part 3 (tests + DDR4 host smoke run, 4 simulations):** _pending_
 
 ## Environment
 
@@ -257,6 +261,6 @@ not guaranteed to run on core t.
 - 64 NDP cores with 32 vaults: the hop model assumes one core per vault (Step 6).
 - ResNet-50 with K = 128 needs about 13 GB; configurations will be scaled down (Step 7).
 - DAMOV prints no energy directly; an energy model is needed (Step 8).
-- **Decision needed (before Step 7):** host memory. Paper Table I says DDR4-2400; DAMOV's host templates use HMC. Generator supports both (`--host-mem hmc|ddr4`, default `hmc`).
+- Host DDR4 is DAMOV's 1-channel, 4 GB config; Table I gives no channel count (state it in the paper). Footprints above 4 GB wrap around in Ramulator (only the largest configs).
 - ~~ZSim stream prefetcher race~~ fixed in Step 5 part 2 (verified at 4/16/32/64 cores).
 - Sparse ALIGNAGG showed 4.5% remote at the tiny size; recheck at real model sizes (Step 7).

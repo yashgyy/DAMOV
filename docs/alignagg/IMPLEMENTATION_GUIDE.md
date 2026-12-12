@@ -2769,8 +2769,9 @@ Changes applied to the templates:
   the large runs short).
 - NDP configs: `networkOverhead = true`, enabling DAMOV's remote-vault hop latency, which
   is the paper's "[t] ns per remote access" (`--no-network-overhead` turns it off).
-- `--host-mem ddr4`: host configs use `ramulator-configs/DDR4-config.cfg` (DDR4-2400) instead of
-  HMC. **Default: HMC**, DAMOV's own choice (see "Decision needed" below).
+- Host memory: host configs use `ramulator-configs/DDR4-config.cfg` (DDR4-2400, DAMOV's
+  config: 1 channel, 1 rank, 4 Gb x8 chips), as the paper's Table I says. NDP configs keep
+  HMC. `--host-mem hmc` gives DAMOV's own host template instead (host behind HMC links).
 - Paths: the run list and manifest hold paths relative to `simulator/`, and the command uses
   `<repo-path>/workloads/fedavg/fedavg` (default: the repo the script is in, i.e. `/DAMOV` in the
   container). To generate on the host for the container, add `--repo-path /DAMOV`.
@@ -2826,7 +2827,7 @@ ALIGNAGG's locality needs at least one NDP core per unit.
 #   --models LIST         tiny,mobilenetv2,resnet18,resnet50 (default: the last three)
 #   --clients LIST        values of K (default 8,32,128)
 #   --variants LIST       dense,fold2,sparse1,sparse10 (default: all four)
-#   --host-mem hmc|ddr4   host memory (default hmc, DAMOV's choice; ddr4 = DDR4-2400)
+#   --host-mem ddr4|hmc   host memory (default ddr4 = DDR4-2400, paper Table I; hmc = DAMOV's host template)
 #   --max-instrs N        ZSim maxTotalInstrs and maxOffloadInstrs (default 200000000000)
 #   --max-gb N            skip configs whose footprint exceeds N GB (default 0 = no limit)
 #   --no-network-overhead do not enable the NDP remote-vault hop latency
@@ -2889,7 +2890,7 @@ footprint_bytes() {  # d K variant
 # --- options ---------------------------------------------------------------
 TAG=alignagg; DESIGNS=host,host_pref,ndp_cm,ndp_aa; CORES=1,4,16,64
 MODELS=mobilenetv2,resnet18,resnet50; CLIENTS=8,32,128; VARIANTS=dense,sparse1,sparse10,fold2
-HOST_MEM=hmc; MAX_INSTRS=200000000000; MAX_GB=0; NETWORK=true
+HOST_MEM=ddr4; MAX_INSTRS=200000000000; MAX_GB=0; NETWORK=true
 ROOT="$SIM"; REPO_PATH="$REPO"; FEDAVG=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -2912,7 +2913,7 @@ while [ $# -gt 0 ]; do
     shift || die "missing value"
 done
 [ -z "$FEDAVG" ] && FEDAVG="${REPO_PATH%/}/workloads/fedavg/fedavg"
-case "$HOST_MEM" in hmc|ddr4) ;; *) die "--host-mem must be hmc or ddr4" ;; esac
+case "$HOST_MEM" in hmc|ddr4) ;; *) die "--host-mem must be ddr4 or hmc" ;; esac
 case "$MAX_INSTRS" in ''|*[!0-9]*) die "--max-instrs must be a number" ;; esac
 awk -v x="$MAX_GB" 'BEGIN{exit !(x ~ /^[0-9]+(\.[0-9]*)?$/)}' || die "--max-gb must be a number"
 
@@ -3255,7 +3256,7 @@ check_configs() {  # ROOT TAG MEM(hmc|ddr4) NET(true|false) INSTRS
 }
 
 echo "T2 placeholders filled, per-design settings"
-out=$(check_configs "$R" t hmc true 200000000000)
+out=$(check_configs "$R" t ddr4 true 200000000000)
 echo "$out" | grep -v '^RESULT' | grep 'T2'
 read -r _ bad2 bad3 <<< "$(echo "$out" | grep '^RESULT')"
 CHECK $([ "$bad2" = 0 ]; echo $?) "$bad2 config problems"
@@ -3278,15 +3279,15 @@ CHECK $([ "$(fp_of "$R4/config_files/t/manifest.csv" tiny 8 dense)" = 36052992 ]
       "dense d=1M K=8 equals fedavg's printed 36052992"
 
 # ---------------------------------------------------------------------------
-echo "T5 options: ddr4 host, no network overhead, max-gb, repo-path, bad input"
+echo "T5 options: hmc host, no network overhead, max-gb, repo-path, bad input"
 R5="$TMP/t5"; mkdir -p "$R5"
-gen "$R5" a --host-mem ddr4 --no-network-overhead --max-instrs 5000 --designs host,ndp_aa \
+gen "$R5" a --host-mem hmc --no-network-overhead --max-instrs 5000 --designs host,ndp_aa \
     --cores 4 --models tiny --clients 8 --variants dense
 CHECK $([ "$(manifest_rows "$R5" a | wc -l)" = 2 ]; echo $?) "expected 2 configs"
-out=$(check_configs "$R5" a ddr4 false 5000)
+out=$(check_configs "$R5" a hmc false 5000)
 echo "$out" | grep -v '^RESULT'
 read -r _ bad2 bad3 <<< "$(echo "$out" | grep '^RESULT')"
-CHECK $([ "$bad2" = 0 ] && [ "$bad3" = 0 ]; echo $?) "--host-mem ddr4 / --no-network-overhead / --max-instrs not applied"
+CHECK $([ "$bad2" = 0 ] && [ "$bad3" = 0 ]; echo $?) "--host-mem hmc / --no-network-overhead / --max-instrs not applied"
 gen "$R5" b --models resnet50 --clients 8,128 --variants dense --designs ndp_aa --cores 32 --max-gb 4
 CHECK $([ "$(manifest_rows "$R5" b | awk -F, '{print $5}' | tr '\n' ' ')" = "8 " ]; echo $?) \
       "max-gb should keep K=8 (0.9 GB) and skip K=128 (13 GB)"
@@ -3376,10 +3377,10 @@ if [ "$FAIL" = 0 ]; then echo "STEP 5 TESTS PASSED"; exit 0; else echo "STEP 5 T
 | Test | What it checks |
 |---|---|
 | T1 matrix | the default options give 576 configs; run list in manifest order; config and stats paths unique; every config file and stats folder created |
-| T2 settings | in every config: no placeholder left; `cores` and per-core `caches` equal the core count; `pimMode` true only for NDP; `networkOverhead = true` only for NDP; prefetcher only in `host_pref`; instruction limits raised; stats path written; braces balanced; HMC memory by default |
+| T2 settings | in every config: no placeholder left; `cores` and per-core `caches` equal the core count; `pimMode` true only for NDP; `networkOverhead = true` only for NDP; prefetcher only in `host_pref`; instruction limits raised; stats path written; braces balanced; DDR4 for host and HMC for NDP by default |
 | T3 commands | every command is `fedavg CORES LAYOUT d K AFFINITY VARIANT PARAM` with the right values for the design, model and variant, in the config and in the manifest |
 | T4 footprint | the manifest's estimate equals `fedavg`'s formula (dense d = 1M, K = 8 gives exactly the 36052992 bytes `fedavg` printed) |
-| T5 options | `--host-mem ddr4` changes host configs only; `--no-network-overhead`; `--max-instrs`; `--max-gb 4` keeps ResNet-50 K = 8 (0.9 GB), skips and reports K = 128 (13 GB); `--repo-path /DAMOV` gives relative run-list paths, `/DAMOV/...` commands and no host path in any config; 48 cores, unknown model, variant, design, memory and option are rejected |
+| T5 options | `--host-mem hmc` changes host configs only; `--no-network-overhead`; `--max-instrs`; `--max-gb 4` keeps ResNet-50 K = 8 (0.9 GB), skips and reports K = 128 (13 GB); `--repo-path /DAMOV` gives relative run-list paths, `/DAMOV/...` commands and no host path in any config; 48 cores, unknown model, variant, design, memory and option are rejected |
 | T6 checker | on fabricated results: correct runs pass; it reports a high ALIGNAGG fraction, a low client-major fraction, ALIGNAGG ≈ 0 at 4 cores (must be ≈ 0.875), differing checksums, `affinity: BROKEN`, an unfinished ROI, a missing log, host runs that count vault accesses, and missing stats; sparse gets the wider 0.10 tolerance; a manifest with Windows line endings works |
 
 How it was verified in the cloud session:
@@ -3435,12 +3436,11 @@ core counts; `ndp_aa` ≈ 0.875 at 4 cores and ≈ 0 at 32 cores. All 8 checksum
 sudo chown -R neardata_fedavg:"$(id -gn neardata_fedavg)" /home/neardata_fedavg/DAMOV
 ```
 
-### Decision needed: host memory
+### Decision: host memory (decided after Step 5)
 
-The paper's Table I says the host uses DDR4-2400; DAMOV's host templates use the same
-HMC memory as the NDP side (reached through HMC links). The generator supports both
-(`--host-mem hmc|ddr4`, default `hmc`). The choice changes the host baselines and must
-match what Table I says; it is made before the sweep (Step 7).
+The paper's Table I says DDR4-2400 for the host and HMC-like memory for NDP. DAMOV's host
+templates use HMC. **Decision: follow the paper.** The generator's default became
+`--host-mem ddr4` (it was `hmc` while the question was open); see "Step 5, part 3" below.
 
 ### Notes
 
@@ -3607,3 +3607,99 @@ Pass conditions:
   checksum 499500.027068).
 - `GETSInvRace` is 0 for `host`, `ndp_cm` and `ndp_aa`, and small for `host_pref` at 16/32/64
   cores (a handful of races out of many accesses).
+
+### Step 5, part 3: host memory follows the paper (DDR4-2400)
+
+**Decision:** the host uses DDR4-2400, as in the paper's Table I ("DDR4-2400 (host); 3D-stacked,
+HMC-like (NDP)"). DAMOV already ships `ramulator-configs/DDR4-config.cfg` (`DDR4_2400R`,
+1 channel, 1 rank, `DDR4_4Gb_x8`), so only the generator's default changes.
+
+Notes for the paper:
+- Table I gives no channel count. DAMOV's config has **1 channel** (19.2 GB/s peak). Say so in
+  Table I or Section III.
+- That configuration is 4 GB. Ramulator drops address bits above its capacity, so larger
+  footprints (ResNet-50, K = 128 is 13 GB) wrap around. This changes which rows conflict, not
+  the amount of traffic, and only for the largest configurations.
+- Host runs on DDR4 report no `remote_vault_fraction` (there are no vaults); the checker
+  accepts that (C5).
+
+#### Edit 1: `simulator/scripts/alignagg_configs.sh`
+
+Find:
+
+```bash
+#   --host-mem hmc|ddr4   host memory (default hmc, DAMOV's choice; ddr4 = DDR4-2400)
+```
+
+Replace with:
+
+```bash
+#   --host-mem ddr4|hmc   host memory (default ddr4 = DDR4-2400, paper Table I; hmc = DAMOV's host template)
+```
+
+Find:
+
+```bash
+HOST_MEM=hmc; MAX_INSTRS=200000000000; MAX_GB=0; NETWORK=true
+```
+
+Replace with:
+
+```bash
+HOST_MEM=ddr4; MAX_INSTRS=200000000000; MAX_GB=0; NETWORK=true
+```
+
+Find:
+
+```bash
+*) die "--host-mem must be hmc or ddr4" ;;
+```
+
+Replace with:
+
+```bash
+*) die "--host-mem must be ddr4 or hmc" ;;
+```
+
+#### Edit 2: `simulator/tests/alignagg/test_step5_configs.sh`
+
+The default is now checked for DDR4, and T5 checks the option the other way round (`hmc`).
+Five lines change:
+
+| Find | Replace with |
+|---|---|
+| `out=$(check_configs "$R" t hmc true 200000000000)` | `out=$(check_configs "$R" t ddr4 true 200000000000)` |
+| `echo "T5 options: ddr4 host, no network overhead, max-gb, repo-path, bad input"` | `echo "T5 options: hmc host, no network overhead, max-gb, repo-path, bad input"` |
+| `gen "$R5" a --host-mem ddr4 --no-network-overhead --max-instrs 5000 --designs host,ndp_aa \` | `gen "$R5" a --host-mem hmc --no-network-overhead --max-instrs 5000 --designs host,ndp_aa \` |
+| `out=$(check_configs "$R5" a ddr4 false 5000)` | `out=$(check_configs "$R5" a hmc false 5000)` |
+| `... "--host-mem ddr4 / --no-network-overhead / --max-instrs not applied"` | `... "--host-mem hmc / --no-network-overhead / --max-instrs not applied"` |
+
+**Checked in the cloud session:** 38/38 checks pass; putting the default back to `hmc` makes
+T2 fail (so the test really checks the default).
+
+#### Run (inside the container)
+
+```bash
+cd /DAMOV/simulator && bash tests/alignagg/test_step5_configs.sh
+```
+
+Then a DDR4 host smoke run (4 simulations: host and host_pref at 4 and 32 cores):
+
+```bash
+bash scripts/alignagg_configs.sh --tag ddr5 --designs host,host_pref --models tiny --clients 8 --variants dense --cores 4,32
+```
+
+```bash
+grep -h ramulatorConfig config_files/ddr5/*/*/*.cfg | sort | uniq -c
+```
+
+```bash
+bash scripts/alignagg_run.sh config_files/ddr5/runlist.txt
+```
+
+```bash
+bash tests/alignagg/check_step5.sh config_files/ddr5/manifest.csv
+```
+
+Pass conditions: `38 checks passed`; the `grep` shows only `DDR4-config.cfg` (4 times); 4 of 4
+runs done; `STEP 5 RUN CHECK PASSED` with remote `-` and checksum 499500.027068 for all four.

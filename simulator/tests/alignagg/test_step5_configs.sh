@@ -93,7 +93,7 @@ check_configs() {  # ROOT TAG MEM(hmc|ddr4) NET(true|false) INSTRS
 }
 
 echo "T2 placeholders filled, per-design settings"
-out=$(check_configs "$R" t hmc true 200000000000)
+out=$(check_configs "$R" t ddr4 true 200000000000)
 echo "$out" | grep -v '^RESULT' | grep 'T2'
 read -r _ bad2 bad3 <<< "$(echo "$out" | grep '^RESULT')"
 CHECK $([ "$bad2" = 0 ]; echo $?) "$bad2 config problems"
@@ -116,15 +116,15 @@ CHECK $([ "$(fp_of "$R4/config_files/t/manifest.csv" tiny 8 dense)" = 36052992 ]
       "dense d=1M K=8 equals fedavg's printed 36052992"
 
 # ---------------------------------------------------------------------------
-echo "T5 options: ddr4 host, no network overhead, max-gb, repo-path, bad input"
+echo "T5 options: hmc host, no network overhead, max-gb, repo-path, bad input"
 R5="$TMP/t5"; mkdir -p "$R5"
-gen "$R5" a --host-mem ddr4 --no-network-overhead --max-instrs 5000 --designs host,ndp_aa \
+gen "$R5" a --host-mem hmc --no-network-overhead --max-instrs 5000 --designs host,ndp_aa \
     --cores 4 --models tiny --clients 8 --variants dense
 CHECK $([ "$(manifest_rows "$R5" a | wc -l)" = 2 ]; echo $?) "expected 2 configs"
-out=$(check_configs "$R5" a ddr4 false 5000)
+out=$(check_configs "$R5" a hmc false 5000)
 echo "$out" | grep -v '^RESULT'
 read -r _ bad2 bad3 <<< "$(echo "$out" | grep '^RESULT')"
-CHECK $([ "$bad2" = 0 ] && [ "$bad3" = 0 ]; echo $?) "--host-mem ddr4 / --no-network-overhead / --max-instrs not applied"
+CHECK $([ "$bad2" = 0 ] && [ "$bad3" = 0 ]; echo $?) "--host-mem hmc / --no-network-overhead / --max-instrs not applied"
 gen "$R5" b --models resnet50 --clients 8,128 --variants dense --designs ndp_aa --cores 32 --max-gb 4
 CHECK $([ "$(manifest_rows "$R5" b | awk -F, '{print $5}' | tr '\n' ' ')" = "8 " ]; echo $?) \
       "max-gb should keep K=8 (0.9 GB) and skip K=128 (13 GB)"

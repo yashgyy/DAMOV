@@ -22,7 +22,7 @@
 #   --models LIST         tiny,mobilenetv2,resnet18,resnet50 (default: the last three)
 #   --clients LIST        values of K (default 8,32,128)
 #   --variants LIST       dense,fold2,sparse1,sparse10 (default: all four)
-#   --host-mem hmc|ddr4   host memory (default hmc, DAMOV's choice; ddr4 = DDR4-2400)
+#   --host-mem ddr4|hmc   host memory (default ddr4 = DDR4-2400, paper Table I; hmc = DAMOV's host template)
 #   --max-instrs N        ZSim maxTotalInstrs and maxOffloadInstrs (default 200000000000)
 #   --max-gb N            skip configs whose footprint exceeds N GB (default 0 = no limit)
 #   --no-network-overhead do not enable the NDP remote-vault hop latency
@@ -85,7 +85,7 @@ footprint_bytes() {  # d K variant
 # --- options ---------------------------------------------------------------
 TAG=alignagg; DESIGNS=host,host_pref,ndp_cm,ndp_aa; CORES=1,4,16,64
 MODELS=mobilenetv2,resnet18,resnet50; CLIENTS=8,32,128; VARIANTS=dense,sparse1,sparse10,fold2
-HOST_MEM=hmc; MAX_INSTRS=200000000000; MAX_GB=0; NETWORK=true
+HOST_MEM=ddr4; MAX_INSTRS=200000000000; MAX_GB=0; NETWORK=true
 ROOT="$SIM"; REPO_PATH="$REPO"; FEDAVG=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -108,7 +108,7 @@ while [ $# -gt 0 ]; do
     shift || die "missing value"
 done
 [ -z "$FEDAVG" ] && FEDAVG="${REPO_PATH%/}/workloads/fedavg/fedavg"
-case "$HOST_MEM" in hmc|ddr4) ;; *) die "--host-mem must be hmc or ddr4" ;; esac
+case "$HOST_MEM" in hmc|ddr4) ;; *) die "--host-mem must be ddr4 or hmc" ;; esac
 case "$MAX_INSTRS" in ''|*[!0-9]*) die "--max-instrs must be a number" ;; esac
 awk -v x="$MAX_GB" 'BEGIN{exit !(x ~ /^[0-9]+(\.[0-9]*)?$/)}' || die "--max-gb must be a number"
 

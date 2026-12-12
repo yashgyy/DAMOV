@@ -16,7 +16,7 @@ this branch under `workloads/fedavg/`, identical to the guide.
 | 4 | Extensions: fold-on-arrival and sparse top-k | Done | 411 + 392 + 919 checks + 4 end-to-end; 2 ZSim smoke runs | 2026-12-12 |
 | 5 | Register the workload with DAMOV-SIM (config generator, runner, checker) | Done | 38 unit checks (bash); 8-run ZSim mini-sweep (C1–C5); prefetcher fix at 4/16/32/64 cores; DDR4 host smoke run | 2026-12-12 |
 | 6 | Remote-vault penalty actually applied; correct for 64 NDP cores | Done | Ramulator test (6 runs, T1–T6) + ZSim runs at 4/32/64 cores | 2026-12-12 |
-| 7 | Run the sweep | Waiting for you (7d memory fix, 7e sweep under 68 GB) | checker C1–C5 on every batch | — |
+| 7 | Run the sweep | Running (7e-2: full sweep under 68 GB) | checker C1–C5 on every batch | — |
 | 8 | Extract metrics and energy, fill in the paper | Waiting for you (8a metrics tool) | 26 checks + run on `cal` | — |
 
 The plan was renumbered on 2026-12-12: Step 2 ("verify mapping and pinning") was split into
@@ -331,7 +331,10 @@ not guaranteed to run on core t.
   charge ≤ budget, and ≥ 10 GB stays available. Strict order (no starvation); over-budget run
   runs alone. `tests/alignagg/test_step7_budget.sh`: 8 checks with a fake ZSim, all pass;
   3 planted bugs caught.
-- **Your run 7d + 7e (rebuild, memory flat check, budget tests, sweep under 68 GB):** _pending_
+- **Your run 7d + 7e-1 (2026-12-12): PASSED.** After the `locality.h` fix the 1-core ResNet-18
+  K = 128 run stays flat at 6.0 GB (available 113.6 → 113.9 GB over 3 min; 119.6 GB after exit),
+  i.e. its footprint and nothing more (before: +1.6 GB/min). Budget-runner tests 8/8 pass.
+- **Your run 7e-2 (sweep under 68 GB):** _pending_
 
 ### Step 8: Metrics and energy (Waiting for you)
 

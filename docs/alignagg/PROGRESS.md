@@ -25,6 +25,7 @@ Tracks where the implementation stands. The code and tests for each step are in
   `411 checks passed, 0 failed`, end-to-end checksums match.
 - **Planted-bug check:** a block placed in the wrong vault fails 4 checks; skipping units
   when T < 32 fails 90 checks. The tests catch both.
+- **Reference files on this branch:** `workloads/fedavg/` (identical to the guide).
 - **Your local run:** _pending: paste the last lines of `make test` here._
 - **Changes made:**
   - Added `workloads/fedavg/fedavg.c`

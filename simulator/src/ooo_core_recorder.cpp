@@ -246,7 +246,7 @@ void OOOCoreRecorder::recordAccess(uint64_t curCycle, uint64_t dispatchCycle, ui
         lastEvProduced->addChild(dDisp, eventRecorder)->addChild(dispEv, eventRecorder)->addChild(dUp, eventRecorder)->addChild(tr.startEvent, eventRecorder);
 
         //Link response
-        assert(respCycle >= tr.respCycle);
+        assert_msg(respCycle >= tr.respCycle, "core resp %ld < record resp %ld (record req %ld, %s, addr 0x%lx, curCycle %ld, dispatch %ld)", respCycle, tr.respCycle, tr.reqCycle, AccessTypeName(tr.type), tr.addr, curCycle, dispatchCycle);
         uint32_t downDelay = respCycle - tr.respCycle;
         uint64_t zllStartCycle = respCycle - gapCycles;
         OOORespEvent* respEvent = new (eventRecorder) OOORespEvent(downDelay, this, domain);

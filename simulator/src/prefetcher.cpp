@@ -170,7 +170,11 @@ uint64_t StreamPrefetcher::access(MemReq & req)
                             state, req.srcId, MemReq::PREFETCH
                     };
                     pfRespCycle = parent->access(pfReq);
-                    longerCycle = (wbAcc.reqCycle > pfRespCycle) ? wbAcc.reqCycle : pfRespCycle;
+                    /* ALIGNAGG: TimingRecord::clear() only resets startEvent, so wbAcc.reqCycle is
+                     * stale stack data when the demand left no timing record (an L2 hit). A huge
+                     * stale value broke the core's timing (OOOCoreRecorder respCycle assertion).
+                     */
+                    longerCycle = (wbAcc.isValid() && wbAcc.reqCycle > pfRespCycle) ? wbAcc.reqCycle : pfRespCycle;
 
 					          e.valid[prefetchPos] = true;
                     e.times[prefetchPos].fill(reqCycle, longerCycle);

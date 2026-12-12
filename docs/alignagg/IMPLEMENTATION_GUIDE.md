@@ -4392,6 +4392,114 @@ bash tests/alignagg/check_step5.sh config_files/main/manifest.csv > check_main.t
 
 A failed run can be retried by starting the same `alignagg_run.sh` line again: finished runs are skipped.
 
+### 7c. Fix found in run 7b: stale timing record in the stream prefetcher
+
+**What happened.** About a minute into the sweep, two `host_pref` 1-core runs (ResNet-18 and
+ResNet-50, K = 128) stopped with exit 112:
+
+```
+pinbin: build/opt/ooo_core_recorder.cpp:249: void OOOCoreRecorder::recordAccess(...): Assertion `respCycle >= tr.respCycle' failed.
+```
+
+This was not memory. **Cause** (`simulator/src/prefetcher.cpp`, DAMOV's event-recording version
+of `StreamPrefetcher::access`): `wbAcc.clear()` only resets `startEvent`
+(`event_recorder.h`: `void clear() { startEvent = nullptr; }`), so `wbAcc.reqCycle` keeps
+whatever was on the stack. When the demand load hits in the L2 it leaves no timing record, but
+the prefetcher still uses `wbAcc.reqCycle` to compute the cycle it returns. If that leftover
+value is a pointer-sized number, the returned cycle is huge. The L1 then stores the latency in a
+32-bit variable (`uint32_t nextLevelLat` in `coherence_ctrls.cpp`), which truncates it, so the
+core gets a response cycle earlier than the one in the timing record, and the assertion fails.
+Whether this happens depends on leftover stack contents, so small runs (calibration, smoke)
+passed. Designs without a prefetcher (`host`, `ndp_cm`, `ndp_aa`) never run this code.
+
+**Edit 1: `simulator/src/prefetcher.cpp`** (in `StreamPrefetcher::access`, just after the first
+`pfRespCycle = parent->access(pfReq);`).
+
+Find:
+
+```cpp
+                    longerCycle = (wbAcc.reqCycle > pfRespCycle) ? wbAcc.reqCycle : pfRespCycle;
+```
+
+Replace with:
+
+```cpp
+                    /* ALIGNAGG: TimingRecord::clear() only resets startEvent, so wbAcc.reqCycle is
+                     * stale stack data when the demand left no timing record (an L2 hit). A huge
+                     * stale value broke the core's timing (OOOCoreRecorder respCycle assertion).
+                     */
+                    longerCycle = (wbAcc.isValid() && wbAcc.reqCycle > pfRespCycle) ? wbAcc.reqCycle : pfRespCycle;
+```
+
+**Edit 2: `simulator/src/ooo_core_recorder.cpp`** (line 249, in `recordAccess`). This changes
+nothing in the timing; if the check ever fails again, it prints the values.
+
+Find:
+
+```cpp
+        assert(respCycle >= tr.respCycle);
+```
+
+Replace with:
+
+```cpp
+        assert_msg(respCycle >= tr.respCycle, "core resp %ld < record resp %ld (record req %ld, %s, addr 0x%lx, curCycle %ld, dispatch %ld)", respCycle, tr.respCycle, tr.reqCycle, AccessTypeName(tr.type), tr.addr, curCycle, dispatchCycle);
+```
+
+Checked here: both files pass `g++ -fsyntax-only` against the ZSim and Pin headers. ZSim itself
+is built only in your container.
+
+#### Run (inside the container; the sweep must be stopped)
+
+Make sure nothing from the sweep is still running (should print `0`):
+
+```bash
+pkill -f alignagg_run.sh; pkill -f "xargs -P"; pkill -f build/opt/zsim; pkill -f pinbin; sleep 5; ps aux | grep -c "[p]inbin"
+```
+
+**7c-1. Rebuild ZSim:**
+
+```bash
+cd /DAMOV/simulator && sh scripts/compile.sh z
+```
+
+**7c-2. Rerun the failing configuration for 5 minutes and measure its memory.** Before the fix
+it failed after 31 s. The first command starts it in the background; the second prints the
+memory still available every 30 s:
+
+```bash
+timeout 300 build/opt/zsim config_files/main/host_pref/1/resnet18_K128_dense.cfg > pf_fix_check.log 2>&1 &
+```
+
+```bash
+for i in $(seq 10); do sleep 30; awk -v t="$(date +%T)" '/MemAvailable/ {printf "%s available %.1f GB\n", t, $2 / 1048576}' /proc/meminfo; done
+```
+
+Then (expect `0`, and the log ends with ZSim's normal output, not a `Panic`):
+
+```bash
+grep -c "Failed assertion\|Panic" pf_fix_check.log; tail -n 3 pf_fix_check.log
+```
+
+**7c-3. Check whether the earlier `host_pref` numbers changed.** Keep the calibration results
+from before the fix, rerun only the four `host_pref` calibration runs (the others are done and
+skipped), and compare cycles (largest per-core `cycles:` of the last dump):
+
+```bash
+mv zsim_stats/cal/host_pref zsim_stats/cal_host_pref_before_fix && bash scripts/alignagg_run.sh config_files/cal/runlist.txt 4
+```
+
+```bash
+for c in 1 4 16 64; do for d in cal_host_pref_before_fix cal/host_pref; do printf "%-26s %2s cores: " "$d" "$c"; awk '/^===/ {if (m) last = m; m = 0} /^ *cycles:/ {if ($2 + 0 > m) m = $2 + 0} END {print (m ? m : last)}' zsim_stats/$d/$c/*.zsim.out; done; done
+```
+
+If the numbers are equal, the stale value was harmless in those runs (a leftover cycle count
+smaller than the prefetch response), and earlier conclusions stand. If they differ, the new
+ones are correct.
+
+Send the outputs of 7c-2 and 7c-3. The memory numbers decide how many runs go in parallel when
+the sweep restarts. Runs without a `.done` file (all of them so far) are simply run again.
+
 
 ---
 

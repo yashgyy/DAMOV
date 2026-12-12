@@ -89,6 +89,9 @@ not guaranteed to run on core t.
   printed, but the counting code (Edit 3) never runs on the PIM path, most likely because
   it was inserted into the host (non-PIM) copy of the same lines. Guide updated with a
   `grep` check of Edit 3's position.
+  Confirmed from your file: the block was inside the host branch
+  (`else{ Packet packet = form_request_packet(req); ...}`). Fix: move it into the
+  `if(pim_mode_enabled){` block, after `++mem_req_count;`, before `return true;`.
 - **Your run 3a, attempt 2:** _pending_
 - **Your run 3b (ZSim smoke test):** _pending_
 - **Changes:**

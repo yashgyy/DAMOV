@@ -2738,9 +2738,13 @@ sudo chown -R neardata_fedavg:"$(id -gn neardata_fedavg)" /home/neardata_fedavg/
 ## Step 5: Register the workload with DAMOV-SIM (configs, runner, checker)
 
 **Goal:** generate every ZSim configuration the evaluation needs, run them, and check the
-results automatically. DAMOV's own `generate_config_files.py` cannot do this (Python 2
-only, fixed core counts 1/4/16/64/256, one command per benchmark, and no way to set the
-NDP options), so Step 5 adds a dedicated generator. **No existing file changes.**
+results automatically. DAMOV's own `generate_config_files.py` cannot do this (it is Python,
+has fixed core counts 1/4/16/64/256, one command per benchmark, and no way to set the NDP
+options), so Step 5 adds a dedicated generator. **No existing file changes.**
+
+**Python cannot be used on your machines**, so all Step 5 tools are bash scripts that need only
+`bash`, `sed` and `awk` (the container has them; they were tested with `mawk`, the most limited
+common awk). They run inside the container like everything else.
 
 ### What the generator produces
 
@@ -2768,9 +2772,8 @@ Changes applied to the templates:
 - `--host-mem ddr4`: host configs use `ramulator-configs/DDR4-config.cfg` (DDR4-2400) instead of
   HMC. **Default: HMC**, DAMOV's own choice (see "Decision needed" below).
 - Paths: the run list and manifest hold paths relative to `simulator/`, and the command uses
-  `<repo-path>/workloads/fedavg/fedavg`. **Python is not available in the container**, so the
-  generator and checker run on the host with `--repo-path /DAMOV` (the repo as the
-  container sees it); only `alignagg_run.sh` (bash) runs in the container.
+  `<repo-path>/workloads/fedavg/fedavg` (default: the repo the script is in, i.e. `/DAMOV` in the
+  container). To generate on the host for the container, add `--repo-path /DAMOV`.
 - `--max-gb N` skips configurations whose footprint exceeds N GB (ResNet-50 with K = 128 dense
   needs about 13 GB).
 
@@ -2791,246 +2794,213 @@ ALIGNAGG's locality needs at least one NDP core per unit.
 
 | File | Purpose |
 |---|---|
-| `simulator/scripts/alignagg_configs.py` | config generator (Python 2.7 and 3; runs on the host) |
-| `simulator/scripts/alignagg_run.sh` | runs a run list in ZSim, optionally in parallel, resumable (in the container) |
-| `simulator/tests/alignagg/check_step5.py` | checks a finished run list (C1–C5; runs on the host) |
-| `simulator/tests/alignagg/test_step5_configs.py` | unit tests for the generator and the checker |
+| `simulator/scripts/alignagg_configs.sh` | config generator (bash, sed, awk) |
+| `simulator/scripts/alignagg_run.sh` | runs a run list in ZSim, optionally in parallel, resumable |
+| `simulator/tests/alignagg/check_step5.sh` | checks a finished run list (C1–C5) |
+| `simulator/tests/alignagg/test_step5_configs.sh` | unit tests for the generator and the checker |
 
-### `simulator/scripts/alignagg_configs.py`
+### `simulator/scripts/alignagg_configs.sh`
 
-```python
-#!/usr/bin/env python
-"""Generate DAMOV-SIM (ZSim) configuration files for the ALIGNAGG evaluation.
+```bash
+#!/bin/bash
+# Generate DAMOV-SIM (ZSim) configuration files for the ALIGNAGG evaluation.
+# Needs only bash, sed and awk (no Python).
+#
+# One config per (design, cores, model, K, variant), written to
+#   <root>/config_files/<tag>/<design>/<cores>/<model>_K<K>_<variant>.cfg
+# with ZSim statistics going to (relative to simulator/, where ZSim runs)
+#   zsim_stats/<tag>/<design>/<cores>/<model>_K<K>_<variant>.*
+# plus config_files/<tag>/runlist.txt (one config path per line, relative to
+# simulator/) and config_files/<tag>/manifest.csv.
+#
+# Designs (paper Section III):
+#   host       host OOO cores, no prefetcher, client-major layout
+#   host_pref  host OOO cores with L2 stream prefetcher, client-major layout
+#   ndp_cm     NDP cores, client-major layout
+#   ndp_aa     NDP cores, ALIGNAGG layout, work chosen by core id
+#
+# usage (from simulator/): bash scripts/alignagg_configs.sh [options]
+#   --tag NAME            output folder name (default alignagg)
+#   --designs LIST        default host,host_pref,ndp_cm,ndp_aa
+#   --cores LIST          default 1,4,16,64 (1..32 or multiples of 32)
+#   --models LIST         tiny,mobilenetv2,resnet18,resnet50 (default: the last three)
+#   --clients LIST        values of K (default 8,32,128)
+#   --variants LIST       dense,fold2,sparse1,sparse10 (default: all four)
+#   --host-mem hmc|ddr4   host memory (default hmc, DAMOV's choice; ddr4 = DDR4-2400)
+#   --max-instrs N        ZSim maxTotalInstrs and maxOffloadInstrs (default 200000000000)
+#   --max-gb N            skip configs whose footprint exceeds N GB (default 0 = no limit)
+#   --no-network-overhead do not enable the NDP remote-vault hop latency
+#   --root DIR            where config_files/ and zsim_stats/ go (default: simulator/)
+#   --repo-path DIR       path of the DAMOV repo where ZSim runs (default: this repo)
+#   --fedavg PATH         fedavg binary in the commands (default <repo-path>/workloads/fedavg/fedavg)
+set -u
 
-One config per (design, cores, model, K, variant). Written under
-  simulator/config_files/<tag>/<design>/<cores>/<model>_K<K>_<variant>.cfg
-with ZSim statistics going to
-  simulator/zsim_stats/<tag>/<design>/<cores>/<model>_K<K>_<variant>.*
-plus <tag>/runlist.txt (one config path per line) and <tag>/manifest.csv.
+SIM="$(cd "$(dirname "$0")/.." && pwd)"
+REPO="$(dirname "$SIM")"
+P=32
+BLOCK_W=64
 
-Designs (paper Section III):
-  host       host OOO cores, no prefetcher, client-major layout
-  host_pref  host OOO cores with L2 stream prefetcher, client-major layout
-  ndp_cm     NDP cores, client-major layout
-  ndp_aa     NDP cores, ALIGNAGG layout, work chosen by core id
+die() { echo "alignagg_configs: $*" >&2; exit 2; }
 
-Runs with Python 2.7 and 3.x. Usage (from simulator/):
-  python scripts/alignagg_configs.py [options]      (see --help)
-"""
-from __future__ import print_function
-
-import argparse
-import csv
-import os
-import sys
-
-SIM = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-REPO = os.path.dirname(SIM)
-
-# Model sizes d: torchvision parameter counts. "tiny" is for smoke tests.
-MODELS = {
-    "tiny": 1000000,
-    "mobilenetv2": 3504872,
-    "resnet18": 11689512,
-    "resnet50": 25557032,
+model_d() {     # torchvision parameter counts; tiny is for smoke tests
+    case "$1" in
+        tiny) echo 1000000 ;; mobilenetv2) echo 3504872 ;;
+        resnet18) echo 11689512 ;; resnet50) echo 25557032 ;; *) return 1 ;;
+    esac
+}
+design_info() { # template layout affinity pim
+    case "$1" in
+        host)      echo "template_host_ooo.cfg 0 0 0" ;;
+        host_pref) echo "template_host_prefetch_ooo.cfg 0 0 0" ;;
+        ndp_cm)    echo "template_pim_ooo.cfg 0 0 1" ;;
+        ndp_aa)    echo "template_pim_ooo.cfg 1 1 1" ;;
+        *) return 1 ;;
+    esac
+}
+variant_info() { # VARIANT PARAM
+    case "$1" in
+        dense) echo "0 0" ;; fold2) echo "1 2" ;; sparse1) echo "2 1" ;; sparse10) echo "2 10" ;;
+        *) return 1 ;;
+    esac
 }
 
-# design -> (template, layout, affinity, is_pim)
-DESIGNS = {
-    "host":      ("template_host_ooo.cfg",          0, 0, False),
-    "host_pref": ("template_host_prefetch_ooo.cfg", 0, 0, False),
-    "ndp_cm":    ("template_pim_ooo.cfg",           0, 0, True),
-    "ndp_aa":    ("template_pim_ooo.cfg",           1, 1, True),
+padded_d() {
+    local nblk=$(( ($1 + BLOCK_W - 1) / BLOCK_W ))
+    nblk=$(( (nblk + P - 1) / P * P ))
+    echo $(( nblk * BLOCK_W ))
 }
 
-# variant name -> (VARIANT argument, PARAM argument)
-VARIANTS = {
-    "dense":    (0, "0"),
-    "fold2":    (1, "2"),
-    "sparse1":  (2, "1"),
-    "sparse10": (2, "10"),
+# Bytes of update data + accumulator, as fedavg prints it (ALIGNAGG sparse adds
+# at most one 256 B block of padding per bucket, ignored here).
+footprint_bytes() {  # d K variant
+    local d=$1 K=$2 dp v param S m
+    dp=$(padded_d "$d")
+    read -r v param <<< "$(variant_info "$3")"
+    if [ "$v" = 0 ]; then echo $(( (K + 1) * dp * 4 )); return; fi
+    if [ "$v" = 1 ]; then
+        S=$param; [ "$S" -lt 1 ] && S=1; [ "$S" -gt "$K" ] && S=$K
+        echo $(( (S + 1) * dp * 4 )); return
+    fi
+    m=$(( (param * d * 2 + 100) / 200 ))      # round(param/100 * d)
+    [ "$m" -lt 1 ] && m=1; [ "$m" -gt "$d" ] && m=$d
+    echo $(( K * m * 8 + dp * 4 ))
 }
 
-P = 32           # vaults
-BLOCK_W = 64     # floats per 256 B block
+# --- options ---------------------------------------------------------------
+TAG=alignagg; DESIGNS=host,host_pref,ndp_cm,ndp_aa; CORES=1,4,16,64
+MODELS=mobilenetv2,resnet18,resnet50; CLIENTS=8,32,128; VARIANTS=dense,sparse1,sparse10,fold2
+HOST_MEM=hmc; MAX_INSTRS=200000000000; MAX_GB=0; NETWORK=true
+ROOT="$SIM"; REPO_PATH="$REPO"; FEDAVG=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --tag) TAG="$2"; shift ;;
+        --designs) DESIGNS="$2"; shift ;;
+        --cores) CORES="$2"; shift ;;
+        --models) MODELS="$2"; shift ;;
+        --clients) CLIENTS="$2"; shift ;;
+        --variants) VARIANTS="$2"; shift ;;
+        --host-mem) HOST_MEM="$2"; shift ;;
+        --max-instrs) MAX_INSTRS="$2"; shift ;;
+        --max-gb) MAX_GB="$2"; shift ;;
+        --no-network-overhead) NETWORK=false ;;
+        --root) ROOT="$2"; shift ;;
+        --repo-path) REPO_PATH="$2"; shift ;;
+        --fedavg) FEDAVG="$2"; shift ;;
+        -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
+        *) die "unknown option $1 (see --help)" ;;
+    esac
+    shift || die "missing value"
+done
+[ -z "$FEDAVG" ] && FEDAVG="${REPO_PATH%/}/workloads/fedavg/fedavg"
+case "$HOST_MEM" in hmc|ddr4) ;; *) die "--host-mem must be hmc or ddr4" ;; esac
+case "$MAX_INSTRS" in ''|*[!0-9]*) die "--max-instrs must be a number" ;; esac
+awk -v x="$MAX_GB" 'BEGIN{exit !(x ~ /^[0-9]+(\.[0-9]*)?$/)}' || die "--max-gb must be a number"
 
+IFS=, read -r -a D_LIST <<< "$DESIGNS"
+IFS=, read -r -a C_LIST <<< "$CORES"
+IFS=, read -r -a M_LIST <<< "$MODELS"
+IFS=, read -r -a K_LIST <<< "$CLIENTS"
+IFS=, read -r -a V_LIST <<< "$VARIANTS"
+for x in "${D_LIST[@]}"; do design_info "$x" >/dev/null || die "unknown design '$x' (choose from host,host_pref,ndp_cm,ndp_aa)"; done
+for x in "${M_LIST[@]}"; do model_d "$x" >/dev/null || die "unknown model '$x' (choose from mobilenetv2,resnet18,resnet50,tiny)"; done
+for x in "${V_LIST[@]}"; do variant_info "$x" >/dev/null || die "unknown variant '$x' (choose from dense,fold2,sparse1,sparse10)"; done
+for x in "${K_LIST[@]}"; do case "$x" in ''|*[!0-9]*|0) die "bad K '$x'" ;; esac; done
+for c in "${C_LIST[@]}"; do
+    case "$c" in ''|*[!0-9]*) die "bad core count '$c'" ;; esac
+    if [ "$c" -lt 1 ] || { [ "$c" -gt $P ] && [ $((c % P)) -ne 0 ]; }; then
+        die "cores must be 1..$P or a multiple of $P (got $c)"
+    fi
+done
 
-def padded_d(d):
-    nblk = (d + BLOCK_W - 1) // BLOCK_W
-    nblk = (nblk + P - 1) // P * P
-    return nblk * BLOCK_W
+# Fill one template and apply the ALIGNAGG settings.
+render() {  # template cores stats command pim
+    sed -e "s|NUMBER_CORES|$2|g" \
+        -e "s|STATS_PATH|$3|g" \
+        -e "s|COMMAND_STRING|\"$4\";|g" "$SIM/templates/$1" |
+    awk -v instrs="$MAX_INSTRS" -v pim="$5" -v net="$NETWORK" -v mem="$HOST_MEM" '
+        { line = $0; match(line, /^[ \t]*/); ind = substr(line, 1, RLENGTH); s = substr(line, RLENGTH + 1) }
+        s ~ /^maxOffloadInstrs/ { print ind "maxOffloadInstrs = " instrs "L;"; next }
+        s ~ /^maxTotalInstrs/   { print ind "maxTotalInstrs = " instrs "L;"; next }
+        pim == 1 && s ~ /^\/\/[ \t]*networkOverhead/ { print ind "networkOverhead = " net ";"; next }
+        pim == 0 && mem == "ddr4" && s ~ /^ramulatorConfig/ {
+            print ind "ramulatorConfig = \"ramulator-configs/DDR4-config.cfg\";"; next }
+        { print line }'
+}
 
+BASE="$ROOT/config_files/$TAG"
+mkdir -p "$BASE" || die "cannot create $BASE"
+RUNLIST="$BASE/runlist.txt"; MANIFEST="$BASE/manifest.csv"
+echo "design,cores,model,d,K,variant,layout,affinity,pim,footprint_bytes,cfg,stats,command" > "$MANIFEST"
+: > "$RUNLIST"
+n=0; big=0; SKIPPED=()
+for design in "${D_LIST[@]}"; do
+    read -r tmpl layout affinity pim <<< "$(design_info "$design")"
+    for cores in "${C_LIST[@]}"; do
+        rel_dir="config_files/$TAG/$design/$cores"
+        stats_dir="zsim_stats/$TAG/$design/$cores"
+        mkdir -p "$ROOT/$rel_dir" "$ROOT/$stats_dir"
+        for model in "${M_LIST[@]}"; do
+            d=$(model_d "$model")
+            for K in "${K_LIST[@]}"; do
+                for variant in "${V_LIST[@]}"; do
+                    fp=$(footprint_bytes "$d" "$K" "$variant")
+                    name="${model}_K${K}_${variant}"
+                    if awk -v fp="$fp" -v g="$MAX_GB" 'BEGIN{exit !(g > 0 && fp > g * 1e9)}'; then
+                        SKIPPED+=("$(awk -v fp="$fp" 'BEGIN{printf "%.2f", fp/1e9}') GB: $design/$cores/$name")
+                        continue
+                    fi
+                    read -r vnum param <<< "$(variant_info "$variant")"
+                    command="$FEDAVG $cores $layout $d $K $affinity $vnum $param"
+                    stats="$stats_dir/$name"
+                    cfg="$rel_dir/$name.cfg"
+                    render "$tmpl" "$cores" "$stats" "$command" "$pim" > "$ROOT/$cfg"
+                    echo "$cfg" >> "$RUNLIST"
+                    echo "$design,$cores,$model,$d,$K,$variant,$layout,$affinity,$pim,$fp,$cfg,$stats,$command" >> "$MANIFEST"
+                    n=$((n + 1)); [ "$fp" -gt "$big" ] && big=$fp
+                done
+            done
+        done
+    done
+done
 
-def footprint_bytes(d, K, variant):
-    """Bytes of update data + accumulator, as fedavg prints it (ALIGNAGG sparse
-    adds at most one 256 B block of padding per bucket, ignored here)."""
-    dp = padded_d(d)
-    v, param = VARIANTS[variant]
-    if v == 0:
-        return (K + 1) * dp * 4
-    if v == 1:
-        S = min(max(int(param), 1), K)
-        return (S + 1) * dp * 4
-    m = int(float(param) / 100.0 * d + 0.5)
-    m = min(max(m, 1), d)
-    return K * m * 8 + dp * 4
-
-
-def csv_list(s):
-    return [x.strip() for x in s.split(",") if x.strip()]
-
-
-def parse_args(argv):
-    ap = argparse.ArgumentParser(description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--tag", default="alignagg", help="output folder name (default alignagg)")
-    ap.add_argument("--designs", default="host,host_pref,ndp_cm,ndp_aa")
-    ap.add_argument("--cores", default="1,4,16,64")
-    ap.add_argument("--models", default="mobilenetv2,resnet18,resnet50",
-                    help="any of: " + ",".join(sorted(MODELS)))
-    ap.add_argument("--clients", default="8,32,128", help="values of K")
-    ap.add_argument("--variants", default="dense,sparse1,sparse10,fold2",
-                    help="any of: " + ",".join(sorted(VARIANTS)))
-    ap.add_argument("--host-mem", choices=["hmc", "ddr4"], default="hmc",
-                    help="host memory: hmc (DAMOV default, same as NDP) or ddr4 (DDR4-2400)")
-    ap.add_argument("--max-instrs", type=int, default=200000000000,
-                    help="ZSim maxTotalInstrs and maxOffloadInstrs (default 2e11: never truncate)")
-    ap.add_argument("--max-gb", type=float, default=0.0,
-                    help="skip configurations whose footprint exceeds this many GB (0 = no limit)")
-    ap.add_argument("--no-network-overhead", action="store_true",
-                    help="do not enable the NDP remote-vault hop latency (sim.networkOverhead)")
-    ap.add_argument("--root", default=SIM,
-                    help="folder to write config_files/ and zsim_stats/ into (default: simulator/)")
-    ap.add_argument("--repo-path", default=REPO,
-                    help="path of the DAMOV repo where ZSim runs (use /DAMOV when generating "
-                         "on the host for the container; default: this repo)")
-    ap.add_argument("--fedavg", default=None,
-                    help="path of the fedavg binary used in the commands "
-                         "(default: <repo-path>/workloads/fedavg/fedavg)")
-    a = ap.parse_args(argv)
-    if a.fedavg is None:
-        a.fedavg = a.repo_path.rstrip("/") + "/workloads/fedavg/fedavg"
-    a.designs = csv_list(a.designs)
-    a.cores = [int(c) for c in csv_list(a.cores)]
-    a.models = csv_list(a.models)
-    a.clients = [int(k) for k in csv_list(a.clients)]
-    a.variants = csv_list(a.variants)
-    for name, table in (("design", DESIGNS), ("model", MODELS), ("variant", VARIANTS)):
-        for x in getattr(a, name + "s"):
-            if x not in table:
-                ap.error("unknown %s '%s' (choose from %s)" % (name, x, ",".join(sorted(table))))
-    for c in a.cores:
-        if c < 1 or (c > P and c % P != 0):
-            ap.error("cores must be 1..%d or a multiple of %d (got %d)" % (P, P, c))
-    return a
-
-
-def render(template_text, design, cores, stats, command, args):
-    """Fill one template and apply the ALIGNAGG settings."""
-    _, _, _, is_pim = DESIGNS[design]
-    out = []
-    for line in template_text.splitlines(True):
-        line = line.replace("NUMBER_CORES", str(cores))
-        line = line.replace("STATS_PATH", stats)
-        line = line.replace("COMMAND_STRING", '"' + command + '";')
-        s = line.strip()
-        if s.startswith("maxOffloadInstrs") or s.startswith("maxTotalInstrs"):
-            key = s.split("=")[0].strip()
-            indent = line[:len(line) - len(line.lstrip())]
-            line = "%s%s = %dL;\n" % (indent, key, args.max_instrs)
-        if is_pim and s.replace(" ", "").startswith("//networkOverhead"):
-            indent = line[:len(line) - len(line.lstrip())]
-            value = "false" if args.no_network_overhead else "true"
-            line = "%snetworkOverhead = %s;\n" % (indent, value)
-        if (not is_pim) and args.host_mem == "ddr4" and s.startswith("ramulatorConfig"):
-            indent = line[:len(line) - len(line.lstrip())]
-            line = '%sramulatorConfig = "ramulator-configs/DDR4-config.cfg";\n' % indent
-        out.append(line)
-    return "".join(out)
-
-
-def generate(args):
-    templates = {}
-    for design in args.designs:
-        tname = DESIGNS[design][0]
-        with open(os.path.join(SIM, "templates", tname)) as f:
-            templates[design] = f.read()
-
-    base_cfg = os.path.join(args.root, "config_files", args.tag)
-    rows, skipped = [], []
-    for design in args.designs:
-        _, layout, affinity, is_pim = DESIGNS[design]
-        for cores in args.cores:
-            cfg_dir = os.path.join(base_cfg, design, str(cores))
-            stats_dir = os.path.join("zsim_stats", args.tag, design, str(cores))
-            for model in args.models:
-                d = MODELS[model]
-                for K in args.clients:
-                    for variant in args.variants:
-                        fp = footprint_bytes(d, K, variant)
-                        name = "%s_K%d_%s" % (model, K, variant)
-                        if args.max_gb > 0 and fp > args.max_gb * 1e9:
-                            skipped.append((design, cores, name, fp))
-                            continue
-                        vnum, param = VARIANTS[variant]
-                        command = "%s %d %d %d %d %d %d %s" % (
-                            args.fedavg, cores, layout, d, K, affinity, vnum, param)
-                        stats = os.path.join(stats_dir, name)
-                        cfg = os.path.join(cfg_dir, name + ".cfg")
-                        rel_cfg = os.path.join("config_files", args.tag, design, str(cores),
-                                               name + ".cfg")
-                        text = render(templates[design], design, cores, stats, command, args)
-                        for dd in (cfg_dir, os.path.join(args.root, stats_dir)):
-                            if not os.path.isdir(dd):
-                                os.makedirs(dd)
-                        with open(cfg, "w") as f:
-                            f.write(text)
-                        rows.append({"design": design, "cores": cores, "model": model, "d": d,
-                                     "K": K, "variant": variant, "layout": layout,
-                                     "affinity": affinity, "pim": int(is_pim),
-                                     "footprint_bytes": fp, "cfg": rel_cfg, "stats": stats,
-                                     "command": command})
-    if not os.path.isdir(base_cfg):
-        os.makedirs(base_cfg)
-    with open(os.path.join(base_cfg, "runlist.txt"), "w") as f:
-        for r in rows:
-            f.write(r["cfg"] + "\n")
-    fields = ["design", "cores", "model", "d", "K", "variant", "layout", "affinity", "pim",
-              "footprint_bytes", "cfg", "stats", "command"]
-    with open(os.path.join(base_cfg, "manifest.csv"), "w") as f:
-        w = csv.DictWriter(f, fieldnames=fields)
-        w.writeheader()
-        for r in rows:
-            w.writerow(r)
-    return rows, skipped, base_cfg
-
-
-def main(argv=None):
-    args = parse_args(sys.argv[1:] if argv is None else argv)
-    rows, skipped, base = generate(args)
-    print("wrote %d configs under %s" % (len(rows), base))
-    print("run list: %s" % os.path.join(base, "runlist.txt"))
-    print("manifest: %s" % os.path.join(base, "manifest.csv"))
-    big = max([r["footprint_bytes"] for r in rows] or [0])
-    print("largest footprint: %.2f GB" % (big / 1e9))
-    for design, cores, name, fp in skipped:
-        print("skipped (footprint %.2f GB > --max-gb): %s/%d/%s" % (fp / 1e9, design, cores, name))
-    local_fedavg = os.path.join(REPO, "workloads", "fedavg", "fedavg")
-    if not os.path.exists(local_fedavg):
-        print("warning: %s does not exist yet (build it with make in workloads/fedavg)" % local_fedavg)
-    print("commands use: %s" % args.fedavg)
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+echo "wrote $n configs under $BASE"
+echo "run list: $RUNLIST"
+echo "manifest: $MANIFEST"
+awk -v b="$big" 'BEGIN{printf "largest footprint: %.2f GB\n", b/1e9}'
+if [ ${#SKIPPED[@]} -gt 0 ]; then
+    for s in "${SKIPPED[@]}"; do echo "skipped (footprint > --max-gb): $s"; done
+fi
+[ -e "$REPO/workloads/fedavg/fedavg" ] || \
+    echo "warning: $REPO/workloads/fedavg/fedavg does not exist yet (build it with make in workloads/fedavg)"
+echo "commands use: $FEDAVG"
+exit 0
 ```
 
 ### `simulator/scripts/alignagg_run.sh`
 
 ```bash
 #!/bin/bash
-# Run ZSim on every config listed in a run list (from scripts/alignagg_configs.py).
+# Run ZSim on every config listed in a run list (from scripts/alignagg_configs.sh).
 #
 # usage (inside the container, from simulator/):
 #   bash scripts/alignagg_run.sh config_files/<tag>/runlist.txt [JOBS]
@@ -3085,469 +3055,385 @@ echo "finished: $done_count of $total configs done"
 [ "$done_count" = "$total" ] && [ "$failed" = 0 ]
 ```
 
-### `simulator/tests/alignagg/check_step5.py`
+### `simulator/tests/alignagg/check_step5.sh`
 
-```python
-#!/usr/bin/env python
-"""Check the results of a run list produced by alignagg_configs.py.
+```bash
+#!/bin/bash
+# Check the results of a run list produced by scripts/alignagg_configs.sh.
+# Needs only bash and awk (no Python).
+#
+# usage (from simulator/): bash tests/alignagg/check_step5.sh config_files/<tag>/manifest.csv [ROOT]
+#   ROOT is the folder the stats paths are relative to (default: .)
+#
+# Checks for every run:
+#   C1  the log exists and the measured region finished ("ROI end")
+#   C2  all designs and core counts give the same checksum for the same
+#       model, K and variant
+#   C3  ALIGNAGG (ndp_aa) runs print "affinity: OK"
+#   C4  NDP runs: client-major remote_vault_fraction > 0.85; ALIGNAGG within a
+#       tolerance (0.05, sparse 0.10) of 1 - min(T, 32) / 32 (T < 32 cores must
+#       also serve vaults without a core; from 32 cores on it is ~0)
+#   C5  host runs count no vault accesses (fraction 0 or not reported)
+set -u
 
-usage (from simulator/): python tests/alignagg/check_step5.py config_files/<tag>/manifest.csv
+MANIFEST="${1:-}"
+ROOT="${2:-.}"
+if [ -z "$MANIFEST" ]; then sed -n '2,16p' "$0"; exit 2; fi
+[ -f "$MANIFEST" ] || { echo "manifest not found: $MANIFEST"; exit 2; }
 
-Checks for every run:
-  C1  the log exists and the measured region finished ("ROI end")
-  C2  all designs and core counts give the same checksum for the same
-      model, K and variant
-  C3  ALIGNAGG (ndp_aa) runs print "affinity: OK"
-  C4  NDP runs: client-major remote_vault_fraction > 0.85; ALIGNAGG within a
-      tolerance of 1 - min(T, 32) / 32 (T < 32 cores must also serve vaults
-      without a core; from 32 cores on it is ~0)
-  C5  host runs count no vault accesses (fraction 0 or not reported)
-Runs with Python 2.7 and 3.x.
-"""
-from __future__ import print_function
+# One line per run: design cores model K variant pim log_state checksum affinity fraction
+#   log_state: nolog | noroi | ok ; missing values are "-"
+summarize() {
+    local design cores model d K variant layout affinity pim fp cfg stats command
+    local base state cs aff frac
+    while IFS=, read -r design cores model d K variant layout affinity pim fp cfg stats command; do
+        [ "$design" = design ] && continue
+        [ -z "$design" ] && continue
+        base="$ROOT/$stats"
+        if [ ! -f "$base.log" ]; then state=nolog; cs=-; aff=-
+        else
+            if grep -q "ROI end" "$base.log"; then state=ok; else state=noroi; fi
+            cs=$(sed -n 's/.*checksum=\([0-9.]*\).*/\1/p' "$base.log" | head -n 1)
+            [ -z "$cs" ] && cs=-
+            if grep -q "affinity: OK" "$base.log"; then aff=OK; else aff=-; fi
+        fi
+        frac=-
+        if [ -f "$base.ramulator.stats" ]; then
+            frac=$(awk '$1 == "ramulator.remote_vault_fraction" { print $2; exit }' "$base.ramulator.stats")
+            [ -z "$frac" ] && frac=-
+        fi
+        echo "$design $cores $model $K $variant $pim $state $cs $aff $frac"
+    done < <(tr -d '\r' < "$MANIFEST")
+}
 
-import csv
-import os
-import re
-import sys
-
-P = 32
-
-
-def read(path):
-    try:
-        with open(path) as f:
-            return f.read()
-    except (IOError, OSError):
-        return None
-
-
-def remote_fraction(stats_text):
-    if stats_text is None:
-        return None
-    m = re.search(r"^\s*ramulator\.remote_vault_fraction\s+([0-9.eE+-]+)", stats_text, re.M)
-    return float(m.group(1)) if m else None
-
-
-def expected_aa_fraction(cores):
-    return 1.0 - min(cores, P) / float(P)
-
-
-def tolerance(variant):
-    return 0.10 if variant.startswith("sparse") else 0.05
-
-
-def check(manifest, root="."):
-    rows = list(csv.DictReader(open(manifest)))
-    results, failures = [], []
-    checksums = {}
-    for r in rows:
-        cores = int(r["cores"])
-        base = os.path.join(root, r["stats"])
-        log = read(base + ".log")
-        frac = remote_fraction(read(base + ".ramulator.stats"))
-        problems = []
-        if log is None:
-            problems.append("C1 no log")
-        elif "ROI end" not in log:
-            problems.append("C1 ROI not finished")
-        cs = None
-        if log is not None:
-            m = re.search(r"checksum=([0-9.]+)", log)
-            cs = m.group(1) if m else None
-            if cs is None:
-                problems.append("C2 no checksum")
-            else:
-                checksums.setdefault((r["model"], r["K"], r["variant"]), []).append((cs, r))
-        if r["design"] == "ndp_aa" and (log is None or "affinity: OK" not in log):
-            problems.append("C3 affinity not OK")
-        if r["pim"] == "1":
-            if frac is None:
-                problems.append("C4 no remote_vault_fraction")
-            elif r["design"] == "ndp_cm" and not frac > 0.85:
-                problems.append("C4 client-major fraction %.4f <= 0.85" % frac)
-            elif r["design"] == "ndp_aa":
-                exp = expected_aa_fraction(cores)
-                if abs(frac - exp) > tolerance(r["variant"]):
-                    problems.append("C4 ALIGNAGG fraction %.4f, expected %.3f +- %.2f"
-                                    % (frac, exp, tolerance(r["variant"])))
-        elif frac not in (None, 0.0):
-            problems.append("C5 host run counted vault accesses (%.4f)" % frac)
-        results.append((r, frac, cs, problems))
-    for key, lst in checksums.items():
-        values = set(cs for cs, _ in lst)
-        if len(values) > 1:
-            failures.append("C2 checksums differ for %s K=%s %s: %s"
-                            % (key[0], key[1], key[2], ", ".join(sorted(values))))
-    for r, frac, cs, problems in results:
-        for p in problems:
-            failures.append("%s/%s/%s_K%s_%s: %s" % (r["design"], r["cores"], r["model"],
-                                                      r["K"], r["variant"], p))
-    return results, failures
-
-
-def main(argv=None):
-    argv = sys.argv[1:] if argv is None else argv
-    if not argv:
-        print(__doc__)
-        return 2
-    results, failures = check(argv[0], argv[1] if len(argv) > 1 else ".")
-    print("%-10s %5s  %-28s %10s  %-16s %s" % ("design", "cores", "run", "remote", "checksum", "status"))
-    for r, frac, cs, problems in results:
-        name = "%s_K%s_%s" % (r["model"], r["K"], r["variant"])
-        print("%-10s %5s  %-28s %10s  %-16s %s" % (
-            r["design"], r["cores"], name, "-" if frac is None else "%.4f" % frac,
-            cs or "-", "ok" if not problems else "FAIL"))
-    print()
-    for f in failures:
-        print("FAIL  " + f)
-    print("STEP 5 RUN CHECK PASSED" if not failures else "STEP 5 RUN CHECK FAILED")
-    return 0 if not failures else 1
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+summarize | awk -v P=32 '
+{
+    n++
+    design[n] = $1; cores[n] = $2; model[n] = $3; K[n] = $4; variant[n] = $5; pim[n] = $6
+    state[n] = $7; cs[n] = $8; aff[n] = $9; frac[n] = $10
+    name[n] = $3 "_K" $4 "_" $5
+    prob[n] = ""
+    if (state[n] == "nolog") prob[n] = prob[n] "|C1 no log"
+    else if (state[n] == "noroi") prob[n] = prob[n] "|C1 ROI not finished"
+    if (state[n] != "nolog") {
+        if (cs[n] == "-") prob[n] = prob[n] "|C2 no checksum"
+        else {
+            key = $3 " K=" $4 " " $5
+            if (!(key in first)) { first[key] = cs[n]; keys[++nk] = key; vals[key] = cs[n] }
+            else if (index(" " vals[key] " ", " " cs[n] " ") == 0) vals[key] = vals[key] " " cs[n]
+        }
+    }
+    if (design[n] == "ndp_aa" && aff[n] != "OK") prob[n] = prob[n] "|C3 affinity not OK"
+    if (pim[n] == 1) {
+        if (frac[n] == "-") prob[n] = prob[n] "|C4 no remote_vault_fraction"
+        else if (design[n] == "ndp_cm" && !(frac[n] + 0 > 0.85))
+            prob[n] = prob[n] sprintf("|C4 client-major fraction %.4f <= 0.85", frac[n])
+        else if (design[n] == "ndp_aa") {
+            t = cores[n] + 0; if (t > P) t = P
+            expf = 1 - t / P
+            tol = (variant[n] ~ /^sparse/) ? 0.10 : 0.05
+            diff = frac[n] - expf; if (diff < 0) diff = -diff
+            if (diff > tol) prob[n] = prob[n] sprintf("|C4 ALIGNAGG fraction %.4f, expected %.3f +- %.2f", frac[n], expf, tol)
+        }
+    } else if (frac[n] != "-" && frac[n] + 0 != 0)
+        prob[n] = prob[n] sprintf("|C5 host run counted vault accesses (%.4f)", frac[n])
+}
+END {
+    printf "%-10s %5s  %-28s %10s  %-16s %s\n", "design", "cores", "run", "remote", "checksum", "status"
+    for (i = 1; i <= n; i++)
+        printf "%-10s %5s  %-28s %10s  %-16s %s\n", design[i], cores[i], name[i],
+               (frac[i] == "-" ? "-" : sprintf("%.4f", frac[i])), cs[i], (prob[i] == "" ? "ok" : "FAIL")
+    print ""
+    fails = 0
+    for (j = 1; j <= nk; j++)
+        if (vals[keys[j]] != first[keys[j]]) { print "FAIL  C2 checksums differ for " keys[j] ": " vals[keys[j]]; fails++ }
+    for (i = 1; i <= n; i++) {
+        m = split(substr(prob[i], 2), parts, "|")
+        for (q = 1; q <= m; q++) { print "FAIL  " design[i] "/" cores[i] "/" name[i] ": " parts[q]; fails++ }
+    }
+    if (n == 0) { print "FAIL  manifest lists no runs"; fails++ }
+    print (fails == 0 ? "STEP 5 RUN CHECK PASSED" : "STEP 5 RUN CHECK FAILED")
+    exit (fails == 0 ? 0 : 1)
+}'
 ```
 
-### `simulator/tests/alignagg/test_step5_configs.py`
+### `simulator/tests/alignagg/test_step5_configs.sh`
 
-```python
-#!/usr/bin/env python
-"""Unit tests for Step 5: the config generator and the result checker.
+```bash
+#!/bin/bash
+# Step 5 unit tests: config generator (scripts/alignagg_configs.sh) and result
+# checker (tests/alignagg/check_step5.sh). Needs only bash, sed and awk.
+#
+# usage (from simulator/): bash tests/alignagg/test_step5_configs.sh
+set -u
 
-usage (from simulator/): python tests/alignagg/test_step5_configs.py
-Runs with Python 2.7 and 3.x; writes only into a temporary folder.
-"""
-from __future__ import print_function
+SIM="$(cd "$(dirname "$0")/../.." && pwd)"
+GEN="$SIM/scripts/alignagg_configs.sh"
+CHK="$SIM/tests/alignagg/check_step5.sh"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/alignagg_step5_XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+PASS=0; FAIL=0
 
-import csv
-import os
-import re
-import shutil
-import sys
-import tempfile
+CHECK() {  # CHECK <0 if ok> <message>
+    if [ "$1" = 0 ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "   FAIL: $2"; fi
+}
+ok() { "$@" >/dev/null 2>&1; echo $?; }
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-SIM = os.path.abspath(os.path.join(HERE, "..", ".."))
-sys.path.insert(0, os.path.join(SIM, "scripts"))
-sys.path.insert(0, HERE)
-import alignagg_configs as gen   # noqa: E402
-import check_step5 as chk        # noqa: E402
+gen() {  # gen ROOT TAG [options]: run the generator quietly
+    local root="$1" tag="$2"; shift 2
+    bash "$GEN" --root "$root" --tag "$tag" --fedavg /x/fedavg "$@" > "$root/gen_$tag.out" 2>&1
+}
+manifest_rows() { tail -n +2 "$1/config_files/$2/manifest.csv" | tr -d '\r'; }
 
-PASS = [0]
-FAIL = [0]
+# ---------------------------------------------------------------------------
+echo "T1 full default matrix"
+R="$TMP/t1"; mkdir -p "$R"
+gen "$R" t; CHECK $? "generator failed: $(cat "$R/gen_t.out")"
+M="$R/config_files/t/manifest.csv"
+n=$(manifest_rows "$R" t | wc -l)
+CHECK $([ "$n" = 576 ]; echo $?) "expected 576 configs, got $n"
+cmp -s <(manifest_rows "$R" t | awk -F, '{print $11}') "$R/config_files/t/runlist.txt"
+CHECK $? "runlist does not list the configs in manifest order"
+CHECK $([ "$(manifest_rows "$R" t | awk -F, '{print $12}' | sort -u | wc -l)" = 576 ]; echo $?) "stats paths are not unique"
+CHECK $([ "$(manifest_rows "$R" t | awk -F, '{print $11}' | sort -u | wc -l)" = 576 ]; echo $?) "config paths are not unique"
+missing=0
+while IFS=, read -r _ _ _ _ _ _ _ _ _ _ cfg stats _; do
+    [ -d "$R/$(dirname "$stats")" ] || missing=$((missing + 1))
+    [ -f "$R/$cfg" ] || missing=$((missing + 1))
+done < <(manifest_rows "$R" t)
+CHECK $([ "$missing" = 0 ]; echo $?) "$missing config files or stats folders missing"
 
+# ---------------------------------------------------------------------------
+# T2 and T3 in one awk pass: read every config listed in the manifest.
+check_configs() {  # ROOT TAG MEM(hmc|ddr4) NET(true|false) INSTRS
+    tr -d '\r' < "$1/config_files/$2/manifest.csv" |
+    awk -F, -v root="$1" -v mem="$3" -v net="$4" -v instrs="$5" '
+    NR == 1 { next }
+    {
+        design = $1; cores = $2; model = $3; d = $4; K = $5; variant = $6; pim = $9
+        cfg = root "/" $11; stats = $12; mcmd = $13
+        ph = 0; ncores = 0; badcores = 0; cachesok = 0; pimv = ""; netv = ""; pref = 0
+        tot = ""; off = ""; statsok = 0; open_b = 0; close_b = 0; memv = ""; cmd = ""
+        while ((getline line < cfg) > 0) {
+            if (line ~ /NUMBER_CORES|STATS_PATH|COMMAND_STRING|THREADS|PIM_ROOT/) ph = 1
+            s = line; sub(/^[ \t]+/, "", s)
+            if (s ~ /^cores = [0-9]+;/) { v = s; gsub(/[^0-9]/, "", v); ncores++; if (v != cores) badcores = 1 }
+            if (s ~ /^caches = [0-9]+;/) { v = s; gsub(/[^0-9]/, "", v); if (v == cores) cachesok = 1 }
+            if (s ~ /^pimMode = /) { pimv = s; sub(/^pimMode = /, "", pimv); sub(/;.*/, "", pimv) }
+            if (s ~ /^networkOverhead = /) { netv = s; sub(/^networkOverhead = /, "", netv); sub(/;.*/, "", netv) }
+            if (line ~ /l2prefetcher/) pref = 1
+            if (s ~ /^maxTotalInstrs = /) { tot = s; sub(/^maxTotalInstrs = /, "", tot) }
+            if (s ~ /^maxOffloadInstrs = /) { off = s; sub(/^maxOffloadInstrs = /, "", off) }
+            if (index(line, "stats = \"" stats "\";")) statsok = 1
+            open_b += gsub(/\{/, "{", line); close_b += gsub(/\}/, "}", line)
+            if (s ~ /^ramulatorConfig = /) { memv = s; sub(/^ramulatorConfig = "/, "", memv); sub(/".*/, "", memv) }
+            if (s ~ /^command = "/) { cmd = s; sub(/^command = "/, "", cmd); sub(/";.*/, "", cmd) }
+        }
+        close(cfg)
+        p = ""
+        if (ph) p = p " placeholder-left"
+        if (ncores == 0 || badcores) p = p " cores"
+        if (!cachesok) p = p " per-core-caches"
+        if (pimv != (pim == 1 ? "true" : "false")) p = p " pimMode=" pimv
+        if (pim == 1 && netv != net) p = p " networkOverhead=" netv
+        if (pim == 0 && netv != "") p = p " networkOverhead-on-host"
+        if (pref != (design == "host_pref")) p = p " prefetcher"
+        if (tot != instrs "L;" || off != instrs "L;") p = p " instruction-limits"
+        if (!statsok) p = p " stats-path"
+        if (open_b != close_b) p = p " braces"
+        want_mem = (pim == 0 && mem == "ddr4") ? "ramulator-configs/DDR4-config.cfg" : "ramulator-configs/HMC-config.cfg"
+        if (memv != want_mem) p = p " memory=" memv
+        if (p != "") { nbad2++; if (nbad2 <= 5) print "   T2 " $11 ":" p }
+        # T3: the command line
+        layout = (design == "ndp_aa") ? 1 : 0
+        vv = (variant == "dense") ? "0 0" : (variant == "fold2") ? "1 2" : (variant == "sparse1") ? "2 1" : "2 10"
+        dm = (model == "tiny") ? 1000000 : (model == "mobilenetv2") ? 3504872 : (model == "resnet18") ? 11689512 : 25557032
+        want = "/x/fedavg " cores " " layout " " dm " " K " " layout " " vv
+        if (cmd != want || mcmd != want) { nbad3++; if (nbad3 <= 3) print "   T3 " $11 ": [" cmd "], expected [" want "]" }
+    }
+    END { print "RESULT " nbad2 + 0 " " nbad3 + 0 }'
+}
 
-def CHECK(cond, msg):
-    if cond:
-        PASS[0] += 1
-    else:
-        FAIL[0] += 1
-        print("  FAIL: " + msg)
+echo "T2 placeholders filled, per-design settings"
+out=$(check_configs "$R" t hmc true 200000000000)
+echo "$out" | grep -v '^RESULT' | grep 'T2'
+read -r _ bad2 bad3 <<< "$(echo "$out" | grep '^RESULT')"
+CHECK $([ "$bad2" = 0 ]; echo $?) "$bad2 config problems"
+echo "T3 command line per design"
+echo "$out" | grep -v '^RESULT' | grep 'T3'
+CHECK $([ "$bad3" = 0 ]; echo $?) "$bad3 wrong command lines"
 
+# ---------------------------------------------------------------------------
+echo "T4 footprint estimate matches fedavg's formula"
+fp_of() { awk -F, -v m="$2" -v k="$3" -v v="$4" '$3 == m && $5 == k && $6 == v { print $10; exit }' "$1"; }
+d=11689512
+dp=$(( ( (d + 63) / 64 + 31) / 32 * 32 * 64 ))
+CHECK $([ $((dp % 2048)) = 0 ] && [ "$dp" -ge "$d" ]; echo $?) "padding"
+CHECK $([ "$(fp_of "$M" resnet18 32 dense)" = $((33 * dp * 4)) ]; echo $?) "dense footprint"
+CHECK $([ "$(fp_of "$M" resnet18 128 fold2)" = $((3 * dp * 4)) ]; echo $?) "fold footprint"
+m=$(( (d + 50) / 100 ))
+CHECK $([ "$(fp_of "$M" resnet18 8 sparse1)" = $((8 * m * 8 + dp * 4)) ]; echo $?) "sparse footprint"
+R4="$TMP/t4"; mkdir -p "$R4"; gen "$R4" t --models tiny --clients 8 --variants dense --designs host --cores 1
+CHECK $([ "$(fp_of "$R4/config_files/t/manifest.csv" tiny 8 dense)" = 36052992 ]; echo $?) \
+      "dense d=1M K=8 equals fedavg's printed 36052992"
 
-class Quiet(object):
-    """Silence stdout and stderr (generator messages, expected argparse errors)."""
-    def __enter__(self):
-        self.saved = sys.stdout, sys.stderr
-        sys.stdout = sys.stderr = open(os.devnull, "w")
-    def __exit__(self, *exc):
-        sys.stdout.close()
-        sys.stdout, sys.stderr = self.saved
+# ---------------------------------------------------------------------------
+echo "T5 options: ddr4 host, no network overhead, max-gb, repo-path, bad input"
+R5="$TMP/t5"; mkdir -p "$R5"
+gen "$R5" a --host-mem ddr4 --no-network-overhead --max-instrs 5000 --designs host,ndp_aa \
+    --cores 4 --models tiny --clients 8 --variants dense
+CHECK $([ "$(manifest_rows "$R5" a | wc -l)" = 2 ]; echo $?) "expected 2 configs"
+out=$(check_configs "$R5" a ddr4 false 5000)
+echo "$out" | grep -v '^RESULT'
+read -r _ bad2 bad3 <<< "$(echo "$out" | grep '^RESULT')"
+CHECK $([ "$bad2" = 0 ] && [ "$bad3" = 0 ]; echo $?) "--host-mem ddr4 / --no-network-overhead / --max-instrs not applied"
+gen "$R5" b --models resnet50 --clients 8,128 --variants dense --designs ndp_aa --cores 32 --max-gb 4
+CHECK $([ "$(manifest_rows "$R5" b | awk -F, '{print $5}' | tr '\n' ' ')" = "8 " ]; echo $?) \
+      "max-gb should keep K=8 (0.9 GB) and skip K=128 (13 GB)"
+grep -q "skipped" "$R5/gen_b.out"; CHECK $? "skipped config not reported"
+# generating on the host for the container: paths relative, command uses the container repo
+bash "$GEN" --root "$R5" --tag h --repo-path /DAMOV --designs ndp_aa --cores 4 --models tiny \
+     --clients 8 --variants dense > "$R5/gen_h.out" 2>&1
+hlist=$(cat "$R5/config_files/h/runlist.txt")
+CHECK $([ "$hlist" = "config_files/h/ndp_aa/4/tiny_K8_dense.cfg" ]; echo $?) \
+      "run list paths must be relative to simulator/, got $hlist"
+grep -q 'command = "/DAMOV/workloads/fedavg/fedavg 4 1 1000000 8 1 0 0";' "$R5/$hlist"
+CHECK $? "--repo-path not used in the command"
+CHECK $(! grep -q "$R5" "$R5/$hlist"; echo $?) "config contains a host path"
+for bad in "--cores 48" "--models vgg" "--variants top5" "--designs gpu" "--host-mem ddr3" "--bogus 1"; do
+    CHECK $([ "$(ok bash "$GEN" --root "$R5" --tag bad $bad)" = 2 ]; echo $?) "'$bad' accepted"
+done
 
+# ---------------------------------------------------------------------------
+echo "T6 result checker"
+R6="$TMP/t6"; mkdir -p "$R6"
+gen "$R6" t --models tiny --clients 8 --variants dense,sparse1 --cores 4,32
+M6="$R6/config_files/t/manifest.csv"
 
-def run_gen(tmp, extra):
-    args = ["--root", tmp, "--fedavg", "/x/fedavg", "--tag", "t"] + extra
-    with Quiet():
-        gen.main(args)
-    rows = list(csv.DictReader(open(os.path.join(tmp, "config_files", "t", "manifest.csv"))))
-    ROOT[0] = tmp
-    return rows
+# write_fake_run STATS DESIGN CHECKSUM FRAC(- = no stats file) AFFINITY ROI(1/0)
+write_fake_run() {
+    local base="$R6/$1"
+    {
+        echo "[HOOKS] ROI begin"
+        [ "$6" = 1 ] && echo "[HOOKS] ROI end"
+        [ "$2" = ndp_aa ] && echo "affinity: $5 (migrated=0)"
+        echo "checksum=$3 time=1.0 ms"
+    } > "$base.log"
+    if [ "$4" = - ]; then rm -f "$base.ramulator.stats"
+    else printf "         ramulator.remote_vault_fraction            %s   # x\n" "$4" > "$base.ramulator.stats"; fi
+}
+# scenario MUTATION: writes all runs; MUTATION is a shell snippet that may change
+# cs/frac/aff/roi based on design/cores/variant. Prints the checker output.
+scenario() {
+    local design cores model d K variant layout affinity pim fp cfg stats command cs frac aff roi t
+    while IFS=, read -r design cores model d K variant layout affinity pim fp cfg stats command; do
+        t=$cores; [ "$t" -gt 32 ] && t=32
+        case "$design" in
+            host) frac=0.000000 ;; host_pref) frac=- ;; ndp_cm) frac=0.968000 ;;
+            ndp_aa) frac=$(awk -v t="$t" 'BEGIN{printf "%.6f", 1 - t/32 + 0.01}') ;;
+        esac
+        if [ "$variant" = dense ]; then cs=499.500000; else cs=4.990000; fi
+        aff=OK; roi=1
+        eval "${1:-:}"
+        write_fake_run "$stats" "$design" "$cs" "$frac" "$aff" "$roi"
+    done < <(manifest_rows "$R6" t)
+    bash "$CHK" "$M6" "$R6" 2>&1
+}
+expect_fail() {  # expect_fail PATTERN MUTATION MESSAGE
+    local out; out=$(scenario "$2"); local rc=$?
+    echo "$out" | grep -q "^FAIL .*$1" && echo "$out" | grep -q "STEP 5 RUN CHECK FAILED"
+    CHECK $? "$3"
+}
+out=$(scenario ""); rc=$?
+CHECK $([ "$rc" = 0 ] && echo "$out" | grep -q "STEP 5 RUN CHECK PASSED"; echo $?) \
+      "correct runs reported failures: $(echo "$out" | grep FAIL | head -3)"
+expect_fail "C4 ALIGNAGG" '[ $design = ndp_aa ] && [ $cores = 32 ] && [ $variant = dense ] && frac=0.5' \
+            "high ALIGNAGG fraction not reported"
+expect_fail "C4 client-major" '[ $design = ndp_cm ] && frac=0.3' "low client-major fraction not reported"
+expect_fail "C2 checksums differ" '[ $design = host ] && [ $variant = dense ] && cs=123.4' "checksum mismatch not reported"
+expect_fail "C3" '[ $design = ndp_aa ] && aff=BROKEN' "affinity BROKEN not reported"
+expect_fail "C1 ROI" '[ $design = host_pref ] && roi=0' "unfinished ROI not reported"
+expect_fail "C5" '[ $design = host ] && frac=0.4' "host vault counts not reported"
+expect_fail "C4 no remote" '[ $design = ndp_cm ] && frac=-' "missing stats not reported"
+expect_fail "C4 ALIGNAGG" '[ $design = ndp_aa ] && [ $cores = 4 ] && frac=0.01' \
+            "ALIGNAGG at 4 cores must be ~0.875, not ~0"
+out=$(scenario '[ $design = ndp_aa ] && [ $cores = 4 ] && [ $variant = sparse1 ] && frac=0.96')
+CHECK $(echo "$out" | grep -q "STEP 5 RUN CHECK PASSED"; echo $?) "sparse tolerance 0.10 not applied"
+rm -f "$R6/zsim_stats/t/host/4/tiny_K8_dense.log"
+out=$(bash "$CHK" "$M6" "$R6" 2>&1)
+CHECK $(echo "$out" | grep -q "C1 no log"; echo $?) "missing log not reported"
+# Windows line endings in the manifest must not matter
+scenario "" > /dev/null; sed 's/$/\r/' "$M6" > "$R6/crlf.csv"
+CHECK $(bash "$CHK" "$R6/crlf.csv" "$R6" > /dev/null 2>&1; echo $?) "CRLF manifest not handled"
 
-
-ROOT = [None]   # folder the configs were generated into (paths in the manifest are relative)
-
-
-def cfg_text(r):
-    return open(os.path.join(ROOT[0], r["cfg"])).read()
-
-
-def test_full_matrix(tmp):
-    print("T1 full default matrix")
-    rows = run_gen(tmp, [])
-    CHECK(len(rows) == 4 * 4 * 3 * 3 * 4, "expected 576 configs, got %d" % len(rows))
-    runlist = open(os.path.join(tmp, "config_files", "t", "runlist.txt")).read().split()
-    CHECK(runlist == [r["cfg"] for r in rows], "runlist does not list the configs in manifest order")
-    CHECK(len(set(r["stats"] for r in rows)) == len(rows), "stats paths are not unique")
-    CHECK(len(set(r["cfg"] for r in rows)) == len(rows), "config paths are not unique")
-    CHECK(all(os.path.isdir(os.path.join(tmp, os.path.dirname(r["stats"]))) for r in rows),
-          "stats folders not created")
-    return rows
-
-
-def test_placeholders_and_settings(rows):
-    print("T2 placeholders filled, per-design settings")
-    bad = []
-    for r in rows:
-        t = cfg_text(r)
-        for ph in ("NUMBER_CORES", "STATS_PATH", "COMMAND_STRING", "THREADS", "PIM_ROOT"):
-            if ph in t:
-                bad.append("%s: %s left" % (r["cfg"], ph))
-        cores = re.findall(r"^\s*cores = (\d+);", t, re.M)
-        if not cores or any(int(c) != int(r["cores"]) for c in cores):
-            bad.append("%s: cores %s" % (r["cfg"], cores))
-        caches = re.findall(r"^\s*caches = (\d+);", t, re.M)
-        if str(r["cores"]) not in caches:
-            bad.append("%s: per-core caches not set" % r["cfg"])
-        pim = re.search(r"pimMode = (\w+);", t).group(1)
-        if pim != ("true" if r["pim"] == "1" else "false"):
-            bad.append("%s: pimMode %s" % (r["cfg"], pim))
-        no = re.search(r"^\s*networkOverhead = (\w+);", t, re.M)
-        if r["pim"] == "1" and (not no or no.group(1) != "true"):
-            bad.append("%s: networkOverhead not enabled" % r["cfg"])
-        if r["pim"] == "0" and no:
-            bad.append("%s: networkOverhead set on host" % r["cfg"])
-        if ("l2prefetcher" in t) != (r["design"] == "host_pref"):
-            bad.append("%s: prefetcher presence wrong" % r["cfg"])
-        for key in ("maxTotalInstrs", "maxOffloadInstrs"):
-            m = re.search(key + r" = (\d+)L;", t)
-            if not m or int(m.group(1)) != 200000000000:
-                bad.append("%s: %s not raised" % (r["cfg"], key))
-        if 'stats = "%s";' % r["stats"] not in t:
-            bad.append("%s: stats path not in config" % r["cfg"])
-        if t.count("{") != t.count("}"):
-            bad.append("%s: unbalanced braces" % r["cfg"])
-        if 'ramulator-configs/HMC-config.cfg' not in t:
-            bad.append("%s: memory config not HMC" % r["cfg"])
-    for b in bad[:5]:
-        print("   " + b)
-    CHECK(not bad, "%d config problems" % len(bad))
-
-
-def test_commands(rows):
-    print("T3 command line per design")
-    expect = {"host": (0, 0), "host_pref": (0, 0), "ndp_cm": (0, 0), "ndp_aa": (1, 1)}
-    vmap = {"dense": ("0", "0"), "fold2": ("1", "2"), "sparse1": ("2", "1"), "sparse10": ("2", "10")}
-    bad = 0
-    for r in rows:
-        t = cfg_text(r)
-        cmd = re.search(r'command = "(.*)";', t).group(1)
-        parts = cmd.split()
-        want = ["/x/fedavg", r["cores"], str(expect[r["design"]][0]), str(gen.MODELS[r["model"]]),
-                r["K"], str(expect[r["design"]][1])] + list(vmap[r["variant"]])
-        if parts != want or cmd != r["command"]:
-            bad += 1
-            if bad <= 3:
-                print("   %s: %s, expected %s" % (r["cfg"], parts, want))
-    CHECK(bad == 0, "%d wrong command lines" % bad)
-
-
-def test_footprint():
-    print("T4 footprint estimate matches fedavg's formula")
-    d = 11689512
-    dp = gen.padded_d(d)
-    CHECK(dp % (32 * 64) == 0 and dp >= d, "padding")
-    CHECK(gen.footprint_bytes(d, 32, "dense") == 33 * dp * 4, "dense footprint")
-    CHECK(gen.footprint_bytes(d, 128, "fold2") == 3 * dp * 4, "fold footprint")
-    m = int(0.01 * d + 0.5)
-    CHECK(gen.footprint_bytes(d, 8, "sparse1") == 8 * m * 8 + dp * 4, "sparse footprint")
-    CHECK(gen.footprint_bytes(1000000, 8, "dense") == 36052992, "dense d=1M K=8 equals fedavg's printed 36052992")
-
-
-def test_options(tmp):
-    print("T5 options: ddr4 host, no network overhead, max-gb, subset")
-    rows = run_gen(tmp, ["--host-mem", "ddr4", "--no-network-overhead", "--designs", "host,ndp_aa",
-                         "--cores", "4", "--models", "tiny", "--clients", "8", "--variants", "dense"])
-    CHECK(len(rows) == 2, "expected 2 configs, got %d" % len(rows))
-    for r in rows:
-        t = cfg_text(r)
-        mem = re.search(r'ramulatorConfig = "(.*)";', t).group(1)
-        want = "ramulator-configs/DDR4-config.cfg" if r["pim"] == "0" else "ramulator-configs/HMC-config.cfg"
-        CHECK(mem == want, "%s: memory %s, expected %s" % (r["design"], mem, want))
-        if r["pim"] == "1":
-            CHECK(re.search(r"^\s*networkOverhead = false;", t, re.M) is not None,
-                  "--no-network-overhead not applied")
-    rows = run_gen(tmp, ["--models", "resnet50", "--clients", "8,128", "--variants", "dense",
-                         "--designs", "ndp_aa", "--cores", "32", "--max-gb", "4"])
-    CHECK([r["K"] for r in rows] == ["8"], "max-gb should keep K=8 (0.9 GB) and skip K=128 (13 GB)")
-    # generating on the host for the container: paths relative, command uses the container repo
-    with Quiet():
-        gen.main(["--root", tmp, "--tag", "h", "--repo-path", "/DAMOV", "--designs", "ndp_aa",
-                  "--cores", "4", "--models", "tiny", "--clients", "8", "--variants", "dense"])
-    hrows = list(csv.DictReader(open(os.path.join(tmp, "config_files", "h", "manifest.csv"))))
-    hlist = open(os.path.join(tmp, "config_files", "h", "runlist.txt")).read().split()
-    CHECK(hlist == ["config_files/h/ndp_aa/4/tiny_K8_dense.cfg"],
-          "run list paths must be relative to simulator/, got %s" % hlist)
-    CHECK(hrows[0]["command"].startswith("/DAMOV/workloads/fedavg/fedavg 4 1 "),
-          "--repo-path not used in the command: %s" % hrows[0]["command"])
-    htext = open(os.path.join(tmp, hlist[0])).read()
-    CHECK(tmp not in htext, "config contains a host path")
-    for bad_args, what in ((["--cores", "48"], "48 cores"), (["--models", "vgg"], "unknown model")):
-        try:
-            with Quiet():
-                gen.parse_args(bad_args)
-            CHECK(False, what + " accepted")
-        except SystemExit:
-            CHECK(True, "")
-
-
-def write_fake_run(tmp, r, checksum, frac, affinity="OK", roi=True):
-    base = os.path.join(tmp, r["stats"])
-    with open(base + ".log", "w") as f:
-        f.write("[HOOKS] ROI begin\n")
-        if roi:
-            f.write("[HOOKS] ROI end\n")
-        if r["design"] == "ndp_aa":
-            f.write("affinity: %s (migrated=0)\n" % affinity)
-        f.write("checksum=%s time=1.0 ms\n" % checksum)
-    if frac is None:
-        if os.path.exists(base + ".ramulator.stats"):
-            os.remove(base + ".ramulator.stats")
-    else:
-        with open(base + ".ramulator.stats", "w") as f:
-            f.write("         ramulator.remote_vault_fraction            %.6f   # x\n" % frac)
-
-
-def test_checker(tmp):
-    print("T6 result checker")
-    rows = run_gen(tmp, ["--models", "tiny", "--clients", "8", "--variants", "dense,sparse1",
-                         "--cores", "4,32"])
-    man = os.path.join(tmp, "config_files", "t", "manifest.csv")
-
-    def scenario(mutate=None):
-        for r in rows:
-            cores = int(r["cores"])
-            frac = {"host": 0.0, "host_pref": None, "ndp_cm": 0.968,
-                    "ndp_aa": chk.expected_aa_fraction(cores) + 0.01}[r["design"]]
-            kw = {"checksum": "499.5" if r["variant"] == "dense" else "4.99", "frac": frac}
-            if mutate:
-                mutate(r, kw)
-            write_fake_run(tmp, r, **kw)
-        return chk.check(man, tmp)[1]
-
-    CHECK(scenario() == [], "correct runs reported failures: %s" % scenario()[:3])
-
-    def aa_remote(r, kw):
-        if r["design"] == "ndp_aa" and r["cores"] == "32" and r["variant"] == "dense":
-            kw["frac"] = 0.5
-    CHECK(any("C4 ALIGNAGG" in f for f in scenario(aa_remote)), "high ALIGNAGG fraction not reported")
-
-    def cm_local(r, kw):
-        if r["design"] == "ndp_cm":
-            kw["frac"] = 0.3
-    CHECK(any("C4 client-major" in f for f in scenario(cm_local)), "low client-major fraction not reported")
-
-    def bad_checksum(r, kw):
-        if r["design"] == "host" and r["variant"] == "dense":
-            kw["checksum"] = "123.4"
-    CHECK(any("C2 checksums differ" in f for f in scenario(bad_checksum)), "checksum mismatch not reported")
-
-    def broken(r, kw):
-        if r["design"] == "ndp_aa":
-            kw["affinity"] = "BROKEN"
-    CHECK(any("C3" in f for f in scenario(broken)), "affinity BROKEN not reported")
-
-    def no_roi(r, kw):
-        if r["design"] == "host_pref":
-            kw["roi"] = False
-    CHECK(any("C1" in f for f in scenario(no_roi)), "unfinished ROI not reported")
-
-    def host_counts(r, kw):
-        if r["design"] == "host":
-            kw["frac"] = 0.4
-    CHECK(any("C5" in f for f in scenario(host_counts)), "host vault counts not reported")
-
-    def missing(r, kw):
-        if r["design"] == "ndp_cm":
-            kw["frac"] = None
-    CHECK(any("C4 no remote" in f for f in scenario(missing)), "missing stats not reported")
-
-    CHECK(abs(chk.expected_aa_fraction(4) - 0.875) < 1e-12 and chk.expected_aa_fraction(64) == 0.0,
-          "expected ALIGNAGG fraction formula")
-
-
-def main():
-    tmp = tempfile.mkdtemp(prefix="alignagg_step5_")
-    try:
-        rows = test_full_matrix(tmp)
-        test_placeholders_and_settings(rows)
-        test_commands(rows)
-        test_footprint()
-        test_options(tempfile.mkdtemp(dir=tmp))
-        test_checker(tempfile.mkdtemp(dir=tmp))
-    finally:
-        shutil.rmtree(tmp)
-    print("\n%d checks passed, %d failed" % (PASS[0], FAIL[0]))
-    print("STEP 5 TESTS PASSED" if FAIL[0] == 0 else "STEP 5 TESTS FAILED")
-    return 0 if FAIL[0] == 0 else 1
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+echo
+echo "$PASS checks passed, $FAIL failed"
+if [ "$FAIL" = 0 ]; then echo "STEP 5 TESTS PASSED"; exit 0; else echo "STEP 5 TESTS FAILED"; exit 1; fi
 ```
 
-### Step 5 unit tests
+### Step 5 unit tests (`test_step5_configs.sh`, 38 checks)
 
 | Test | What it checks |
 |---|---|
-| T1 matrix | the default options give 576 configs; run list in manifest order; config and stats paths unique; stats folders created |
+| T1 matrix | the default options give 576 configs; run list in manifest order; config and stats paths unique; every config file and stats folder created |
 | T2 settings | in every config: no placeholder left; `cores` and per-core `caches` equal the core count; `pimMode` true only for NDP; `networkOverhead = true` only for NDP; prefetcher only in `host_pref`; instruction limits raised; stats path written; braces balanced; HMC memory by default |
-| T3 commands | every command is `fedavg CORES LAYOUT d K AFFINITY VARIANT PARAM` with the right values for the design, model and variant |
-| T4 footprint | the estimate equals `fedavg`'s formula (dense d = 1M, K = 8 gives exactly the 36052992 bytes `fedavg` printed) |
-| T5 options | `--host-mem ddr4` changes host configs only; `--no-network-overhead`; `--max-gb 4` keeps ResNet-50 K = 8 (0.9 GB) and skips K = 128 (13 GB); 48 cores and unknown models are rejected; `--repo-path /DAMOV` gives relative run-list paths, `/DAMOV/...` commands and no host path in any config |
-| T6 checker | on fabricated results: correct runs pass; it reports a high ALIGNAGG fraction, a low client-major fraction, differing checksums, `affinity: BROKEN`, an unfinished ROI, host runs that count vault accesses, and missing stats |
+| T3 commands | every command is `fedavg CORES LAYOUT d K AFFINITY VARIANT PARAM` with the right values for the design, model and variant, in the config and in the manifest |
+| T4 footprint | the manifest's estimate equals `fedavg`'s formula (dense d = 1M, K = 8 gives exactly the 36052992 bytes `fedavg` printed) |
+| T5 options | `--host-mem ddr4` changes host configs only; `--no-network-overhead`; `--max-instrs`; `--max-gb 4` keeps ResNet-50 K = 8 (0.9 GB), skips and reports K = 128 (13 GB); `--repo-path /DAMOV` gives relative run-list paths, `/DAMOV/...` commands and no host path in any config; 48 cores, unknown model, variant, design, memory and option are rejected |
+| T6 checker | on fabricated results: correct runs pass; it reports a high ALIGNAGG fraction, a low client-major fraction, ALIGNAGG ≈ 0 at 4 cores (must be ≈ 0.875), differing checksums, `affinity: BROKEN`, an unfinished ROI, a missing log, host runs that count vault accesses, and missing stats; sparse gets the wider 0.10 tolerance; a manifest with Windows line endings works |
 
-The runner was tested with a fake ZSim that runs the real `fedavg`: 24 configs run with 2
-jobs; a second run skips all 24; a crashing run is reported, exits non-zero, and the
-checker flags it (C1, C2). Also tested the host/container split: configs generated with
-`--repo-path` pointing at a second path to the repo, run from that path, checked from the first:
-8/8 done, check PASSED. Found and fixed: the failure message lost the log's folder in
-parallel workers.
+How it was verified in the cloud session:
 
-### How to run Step 5
+- The bash generator writes **byte-identical** configs, run list and manifest to the earlier
+  Python version (which had its own 31 checks), for the full 576-config matrix, for
+  `--host-mem ddr4 --no-network-overhead --max-gb 4 --max-instrs 5000` (544 configs), and for
+  a mixed subset (48 configs).
+- 10 planted bugs, each caught by at least one test: `networkOverhead` never on, ALIGNAGG run
+  with affinity 0, wrong fold footprint, wrong stats path, `maxTotalInstrs` not raised, DDR4
+  applied to NDP too, client-major threshold too low, ALIGNAGG expected 0 at every core count,
+  sparse tolerance not widened, missing log ignored.
+- End to end with a fake ZSim that runs the real `fedavg`: 24 configs (dense, sparse1, fold2;
+  4 and 32 cores; all designs) generated for a second path to the repo, run with 2 jobs, and
+  checked: PASSED. A forced crash of one run: the runner prints `FAILED ... see <log>`, ends
+  with `23 of 24`, and the checker reports C1, C2 and C4 for that run.
 
-Python runs **on the host** (ssh shell); ZSim runs **in the container**. Both see the same
-files (`/home/neardata_fedavg/DAMOV` on the host is `/DAMOV` in the container).
+### How to run Step 5 (inside the container)
 
-**5a. Unit tests** (host):
+The scripts do not need to be executable; they are started with `bash`.
+
+**5a. Unit tests:**
 
 ```bash
-cd /home/neardata_fedavg/DAMOV/simulator && python3 tests/alignagg/test_step5_configs.py
+docker exec -it damov_neardata_fedavg bash -c "cd /DAMOV/simulator && bash tests/alignagg/test_step5_configs.sh"
 ```
 
-Pass condition: `31 checks passed, 0 failed` and `STEP 5 TESTS PASSED`. (If the host has
-only `python`, use it; the scripts work with 2.7 too.)
+Pass condition: `38 checks passed, 0 failed` and `STEP 5 TESTS PASSED`. Takes a few seconds.
 
 **5b. A real mini-sweep:** tiny model, K = 8, dense, 4 and 32 cores, all four designs (8
 simulations).
 
-Generate (host). `--repo-path /DAMOV` makes the commands use the container's path:
-
 ```bash
-cd /home/neardata_fedavg/DAMOV/simulator && python3 scripts/alignagg_configs.py --tag smoke5 --models tiny --clients 8 --variants dense --cores 4,32 --repo-path /DAMOV
+docker exec -it damov_neardata_fedavg bash -c "cd /DAMOV/simulator && bash scripts/alignagg_configs.sh --tag smoke5 --models tiny --clients 8 --variants dense --cores 4,32"
 ```
 
-It prints `commands use: /DAMOV/workloads/fedavg/fedavg`. Ignore a warning that the binary
-does not exist if it was only built in the container.
-
-Run (container):
+It ends with `commands use: /DAMOV/workloads/fedavg/fedavg`.
 
 ```bash
 docker exec -it damov_neardata_fedavg bash -c "cd /DAMOV/simulator && bash scripts/alignagg_run.sh config_files/smoke5/runlist.txt"
 ```
 
-Fix ownership, then check (host):
-
 ```bash
-sudo chown -R neardata_fedavg:"$(id -gn neardata_fedavg)" /home/neardata_fedavg/DAMOV
-```
-
-```bash
-cd /home/neardata_fedavg/DAMOV/simulator && python3 tests/alignagg/check_step5.py config_files/smoke5/manifest.csv
+docker exec -it damov_neardata_fedavg bash -c "cd /DAMOV/simulator && bash tests/alignagg/check_step5.sh config_files/smoke5/manifest.csv"
 ```
 
 Pass condition: `STEP 5 RUN CHECK PASSED`. Expected remote fractions: `ndp_cm` ≈ 0.97 at both
 core counts; `ndp_aa` ≈ 0.875 at 4 cores and ≈ 0 at 32 cores. All 8 checksums equal.
+
+**5c. File ownership** (host shell):
+
+```bash
+sudo chown -R neardata_fedavg:"$(id -gn neardata_fedavg)" /home/neardata_fedavg/DAMOV
+```
 
 ### Decision needed: host memory
 

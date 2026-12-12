@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run ZSim on every config listed in a run list (from scripts/alignagg_configs.py).
+# Run ZSim on every config listed in a run list (from scripts/alignagg_configs.sh).
 #
 # usage (inside the container, from simulator/):
 #   bash scripts/alignagg_run.sh config_files/<tag>/runlist.txt [JOBS]

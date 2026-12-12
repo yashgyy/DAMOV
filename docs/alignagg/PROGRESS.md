@@ -14,7 +14,7 @@ this branch under `workloads/fedavg/`, identical to the guide.
 | 2 | Choose ALIGNAGG work by the core a thread runs on (`getcpu`) | Done | 411 + 392 checks + end-to-end | 2026-12-12 |
 | 3 | Ramulator local/remote vault counters + first ZSim smoke test | Done | Ramulator unit test (3 runs) + ZSim smoke test (S1–S5) | 2026-12-12 |
 | 4 | Extensions: fold-on-arrival and sparse top-k | Done | 411 + 392 + 919 checks + 4 end-to-end; 2 ZSim smoke runs | 2026-12-12 |
-| 5 | Register the workload with DAMOV-SIM (config generator, runner, checker) | Waiting for you | 31 unit checks; 8-run ZSim mini-sweep (C1–C5) | — |
+| 5 | Register the workload with DAMOV-SIM (config generator, runner, checker) | Waiting for you | 38 unit checks (bash); 8-run ZSim mini-sweep (C1–C5) | — |
 | 6 | 64-core NDP mapping in the hop model | Not started | — | — |
 | 7 | Run the sweep | Not started | — | — |
 | 8 | Extract metrics and energy, fill in the paper | Not started | — | — |
@@ -182,7 +182,7 @@ not guaranteed to run on core t.
 | 2026-12-12 | Test Ramulator through `RamulatorWrapper` in a standalone C++ program | checks the counters and the vault mapping without needing ZSim |
 | 2026-12-12 | Own config generator (`alignagg_configs.py`) instead of DAMOV's `generate_config_files.py` | DAMOV's is Python 2 only, has fixed core counts, and cannot set layout, affinity or NDP options per run |
 | 2026-12-12 | NDP configs set `networkOverhead = true`; instruction limits raised to 2·10¹¹ | remote vault accesses must pay the hop latency; the templates' 10⁹ cuts large runs short |
-| 2026-12-12 | Python scripts run on the host, ZSim in the container (`--repo-path /DAMOV`) | Python is not available in the container |
+| 2026-12-12 | Step 5 tools in bash + sed + POSIX awk, no Python | Python cannot be used on the host or in the container |
 | 2026-12-12 | Expected ALIGNAGG remote fraction is `1 − min(T, 32)/32`, not 0, for T < 32 NDP cores | with fewer cores than vaults, cores must also process vaults that have no core |
 
 ### Step 5: Register the workload with DAMOV-SIM (Waiting for you)
@@ -199,7 +199,13 @@ not guaranteed to run on core t.
   run on the host: run-list and manifest paths are relative to `simulator/`, and the new
   `--repo-path /DAMOV` option makes the commands use the container's path. 3 new checks (31 total).
   Host/container split tested with a second path to the repo: 8/8 done, check PASSED.
-- **Your run 5a (unit tests, host):** _pending_
+- **Revision 2 (2026-12-12):** Python cannot be used anywhere. Generator, checker and tests
+  rewritten in bash + sed + awk: `alignagg_configs.sh`, `check_step5.sh`,
+  `test_step5_configs.sh` (the `.py` files are removed; `alignagg_run.sh` unchanged apart from
+  a comment). Everything runs in the container again. Verified: output byte-identical to the
+  Python generator for 3 option sets (576, 544, 48 configs); 38/38 checks with `mawk`; 10 planted
+  bugs all caught; end to end with fake ZSim (24 configs) PASSED, forced crash reported.
+- **Your run 5a (unit tests):** _pending_
 - **Your run 5b (mini-sweep, tiny, K = 8, dense, 4 and 32 cores):** _pending_
 
 ## Environment
@@ -207,7 +213,7 @@ not guaranteed to run on core t.
 - Server `moore`, repo at `/home/neardata_fedavg/DAMOV`, mounted at `/DAMOV` in Docker
   container `damov_neardata_fedavg`. Edit on the host (VS Code), build and run in the
   container.
-- Python is not available in the container: run the Python scripts on the host.
+- No Python anywhere (host or container): all tools are bash, sed, awk, C.
 - After running anything in the container, run
   `sudo chown -R neardata_fedavg:"$(id -gn neardata_fedavg)" /home/neardata_fedavg/DAMOV`
   on the host if VS Code reports permission errors.

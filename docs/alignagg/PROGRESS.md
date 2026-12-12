@@ -16,7 +16,7 @@ this branch under `workloads/fedavg/`, identical to the guide.
 | 4 | Extensions: fold-on-arrival and sparse top-k | Done | 411 + 392 + 919 checks + 4 end-to-end; 2 ZSim smoke runs | 2026-12-12 |
 | 5 | Register the workload with DAMOV-SIM (config generator, runner, checker) | Done | 38 unit checks (bash); 8-run ZSim mini-sweep (C1–C5); prefetcher fix at 4/16/32/64 cores; DDR4 host smoke run | 2026-12-12 |
 | 6 | Remote-vault penalty actually applied; correct for 64 NDP cores | Done | Ramulator test (6 runs, T1–T6) + ZSim runs at 4/32/64 cores | 2026-12-12 |
-| 7 | Run the sweep | Not started | — | — |
+| 7 | Run the sweep | Waiting for you (7a calibration) | checker C1–C5 on every batch | — |
 | 8 | Extract metrics and energy, fill in the paper | Not started | — | — |
 
 The plan was renumbered on 2026-12-12: Step 2 ("verify mapping and pinning") was split into
@@ -288,6 +288,15 @@ not guaranteed to run on core t.
   - 64 cores: ALIGNAGG stays local (0.0124), so the core-c-at-vault-c%32 mapping works.
   - Cycles = largest per-core `cycles` in `zsim.out`; the tiny model is small, so fixed costs
     weigh more than at real sizes.
+
+### Step 7: Run the sweep (Waiting for you)
+
+- **Server (container view, 2026-12-12):** 96 CPUs, 125 GB RAM (119 GB available), 1 GB swap.
+- **Plan:** 7a calibration batch (MobileNetV2, K = 8, dense, all 4 designs × 1/4/16/64 cores,
+  16 runs, 8 at a time) to measure real run times and memory; then pick the number of parallel
+  jobs and the order of the full sweep (main-figure configs first), and decide whether the
+  largest configs (ResNet-50, K = 128 dense, 13 GB) are run or capped with `--max-gb`.
+- **Your run 7a:** _pending_
 
 ## Environment
 

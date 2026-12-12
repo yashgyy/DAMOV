@@ -4271,3 +4271,35 @@ Pass conditions:
   15–20 ns for the new ones.
 - Cycles: `ndp_cm` clearly slower than its no-penalty run (almost every access is remote);
   `ndp_aa` at 32 cores about the same (almost nothing is remote).
+
+
+---
+
+## Step 7: Run the sweep
+
+No code changes; this step uses the Step 5 tools. The sweep has 576 configurations; run time
+grows roughly with d × K, so a calibration batch comes first.
+
+### 7a. Calibration (inside the container)
+
+Server: 96 CPUs, 125 GB RAM. 16 runs (MobileNetV2, K = 8, dense, all designs, 1/4/16/64 cores),
+8 at a time, while recording peak memory:
+
+```bash
+df -h /DAMOV && cat /proc/sys/kernel/shmmax /proc/sys/kernel/shmall
+```
+
+```bash
+cd /DAMOV/simulator && bash scripts/alignagg_configs.sh --tag cal --models mobilenetv2 --clients 8 --variants dense
+```
+
+```bash
+(while sleep 30; do free -g | awk '/Mem:/ {print strftime("%T"), "used", $3, "GB"}'; done) > cal_mem.log 2>&1 & MEMPID=$!; time bash scripts/alignagg_run.sh config_files/cal/runlist.txt 8; kill $MEMPID
+```
+
+```bash
+bash tests/alignagg/check_step5.sh config_files/cal/manifest.csv && sort -k3 -n cal_mem.log | tail -1
+```
+
+What to report: the per-run times printed by the runner (`done ... (N s)`), the total time, the
+peak memory line, and the checker output. Pass condition: `STEP 5 RUN CHECK PASSED`.

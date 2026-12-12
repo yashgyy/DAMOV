@@ -3703,3 +3703,543 @@ bash tests/alignagg/check_step5.sh config_files/ddr5/manifest.csv
 
 Pass conditions: `38 checks passed`; the `grep` shows only `DDR4-config.cfg` (4 times); 4 of 4
 runs done; `STEP 5 RUN CHECK PASSED` with remote `-` and checksum 499500.027068 for all four.
+
+
+---
+
+## Step 6: Make the remote-vault penalty real, and correct for 64 NDP cores
+
+**Goal:** remote vault accesses by NDP cores must cost extra time (the paper's "latency penalty
+of [t] ns for every access to a remote unit"), and the cost must be right for up to 64 cores.
+
+### What we found in DAMOV
+
+`HMC_Memory::send` (PIM branch) computes a hop count for every NDP request on a 6×6 mesh
+(vault v at (v / 6, v % 6)), multiplies it by 6 cycles for a read and 5 for a write, and stores
+it in `req.hops`, but nothing reads `req.hops` (`grep -rn hops simulator/src simulator/ramulator`).
+So `sim.networkOverhead = true`, which our Step 5 configs set, had **no effect**: remote
+accesses cost the same as local ones. Our Step 3 decision ("use DAMOV's hop model as the
+penalty; it already exists") was wrong, and Step 6 fixes it.
+
+Two problems:
+
+1. **No penalty is applied** (the hops are computed and thrown away).
+2. **Cores ≥ 32 sit outside the mesh.** The origin is `coreid / 6, coreid % 6`. Core 32 lands at
+   (5, 2), core 63 at (10, 3). Their accesses to their own home vault (c % 32) would pay up to 13
+   hops once the penalty is applied.
+
+### The change (only `simulator/ramulator/HMC_Memory.h`)
+
+- Core c sits at its home vault `c % 32`, the same rule as the Step 3 counters and the work split
+  in `fedavg.c`.
+- When a request has `hops > 0`, its callback is wrapped: when the vault finishes, the response
+  goes into a small queue and is handed to the requester `hops` memory cycles later. Each
+  response waits only for its own delay: a local response is not stuck behind a remote one.
+- Two new statistics: `network_delay_cycles` (total added cycles) and `remote_penalty_ns_avg`
+  (average added delay per remote request, in ns).
+- Host mode (non-PIM) is untouched. With `networkOverhead = false`, hops are 0 and nothing
+  changes.
+
+The penalty is DAMOV's own formula: 6 memory cycles per hop for a read and 5 for a write, at
+tCK = 0.8 ns, i.e. **4.8 ns per hop for a read** and **4.0 ns per hop for a write**. Averaged over
+random remote vaults that is about **18 ns** (the tests print it). For the paper: [t] is not a
+constant but hop-dependent; report the formula and the measured `remote_penalty_ns_avg`.
+
+### Edits to `simulator/ramulator/HMC_Memory.h`
+
+#### Edit 1: declare the statistics
+
+Find:
+
+```cpp
+  ScalarStat remote_vault_fraction;
+```
+
+Add directly after it:
+
+```cpp
+  // ALIGNAGG step 6: remote-vault network penalty actually applied
+  ScalarStat network_delay_cycles;
+  ScalarStat remote_penalty_ns_avg;
+```
+
+#### Edit 2: the queue of delayed responses
+
+Find:
+
+```cpp
+    long clk = 0;
+    bool pim_mode_enabled = false;
+```
+
+Replace with:
+
+```cpp
+    long clk = 0;
+    // ALIGNAGG step 6: responses held back by the remote-vault network delay
+    struct DelayedResponse { long ready; Request req; };
+    vector<DelayedResponse> net_delayed;
+    bool pim_mode_enabled = false;
+```
+
+#### Edit 3: register the statistics
+
+Find (the block you added in Step 3):
+
+```cpp
+            .name("remote_vault_fraction")
+            .desc("PIM mode: remote / (local + remote) vault requests")
+            .precision(6)
+            ;
+```
+
+Add directly after it:
+
+```cpp
+        network_delay_cycles
+            .name("network_delay_cycles")
+            .desc("PIM mode: total cycles of remote-vault network delay added to requests")
+            .precision(0)
+            ;
+        remote_penalty_ns_avg
+            .name("remote_penalty_ns_avg")
+            .desc("PIM mode: average network delay per remote-vault request (ns)")
+            .precision(6)
+            ;
+```
+
+#### Edit 4: deliver delayed responses in `tick()`
+
+Find (end of `void tick()`):
+
+```cpp
+        for (auto logic_layer : logic_layers) {
+          logic_layer->tick();
+        }
+    }
+```
+
+Replace with:
+
+```cpp
+        for (auto logic_layer : logic_layers) {
+          logic_layer->tick();
+        }
+
+        // ALIGNAGG step 6: deliver responses whose network delay has passed (in order)
+        if (!net_delayed.empty()) {
+          vector<Request> ready;
+          size_t keep = 0;
+          for (size_t i = 0; i < net_delayed.size(); i++) {
+            if (net_delayed[i].ready <= clk) ready.push_back(net_delayed[i].req);
+            else net_delayed[keep++] = net_delayed[i];
+          }
+          net_delayed.resize(keep, DelayedResponse{0, Request()});
+          for (auto& r : ready) r.callback(r);
+        }
+    }
+```
+
+#### Edit 5: core position on the mesh (in `send`, PIM branch)
+
+Find:
+
+```cpp
+            int vault_origin_x = req.coreid/6;
+            int vault_origin_y = req.coreid%6;
+```
+
+Replace with:
+
+```cpp
+            // ALIGNAGG step 6: core c sits at its home vault c % 32 (cores 32..63 share
+            // vaults 0..31); DAMOV used the core id itself, which puts cores >= 32 outside
+            // the mesh and makes their local accesses pay hops.
+            int num_vaults_mesh = spec->org_entry.count[int(HMC::Level::Vault)];
+            int origin_vault = req.coreid >= 0 ? req.coreid % num_vaults_mesh : 0;
+            int vault_origin_x = origin_vault/6;
+            int vault_origin_y = origin_vault%6;
+```
+
+#### Edit 6: apply the delay (in `send`, PIM branch, a few lines below)
+
+Find:
+
+```cpp
+            req.hops = hops;
+
+            if(!ctrls[req.addr_vec[int(HMC::Level::Vault)]] -> receive(req)){
+              return false;
+            }
+```
+
+Replace with:
+
+```cpp
+            req.hops = hops;
+
+            // ALIGNAGG step 6: DAMOV computed hops but never used them. Hold the
+            // response back by `hops` memory cycles before the requester sees it.
+            if (hops > 0) {
+              auto orig_cb = req.callback;
+              long delay = hops;
+              req.callback = [this, orig_cb, delay](Request& r) {
+                Request d = r;
+                d.callback = orig_cb;
+                net_delayed.push_back(DelayedResponse{clk + delay, d});
+              };
+            }
+
+            if(!ctrls[req.addr_vec[int(HMC::Level::Vault)]] -> receive(req)){
+              return false;
+            }
+            network_delay_cycles += hops;
+```
+
+#### Edit 7: the average penalty (in `finish()`, next to the Step 3 fraction)
+
+Find:
+
+```cpp
+      double local_total = local_vault_requests.total();
+      double remote_total = remote_vault_requests.total();
+```
+
+Add directly after it:
+
+```cpp
+      remote_penalty_ns_avg = remote_total > 0
+          ? network_delay_cycles.value() * clk_ns() / remote_total : 0.0;
+```
+
+Position check: Edits 5 and 6 are both inside `if(pim_mode_enabled){` in `send`; Edit 6's
+`network_delay_cycles += hops;` must come right after the `receive` check, before the
+`if (req.type == Request::Type::READ) {` counting block.
+
+```bash
+grep -n "if(pim_mode_enabled){\|int origin_vault\|net_delayed.push_back\|network_delay_cycles += hops\|Packet packet = form_request_packet(req);" simulator/ramulator/HMC_Memory.h
+```
+
+The five lines must come out in exactly that order (in the reference file: 758, 769, 794, 801, 825).
+
+### New file: `simulator/tests/alignagg/test_step6_ramulator.cpp`
+
+Drives Ramulator directly (like Step 3). In PIM mode the vault stamps each request with
+`depart_hmc` (the cycle it finished); the test records the cycle at which the requester's callback
+runs. The difference is exactly the network delay the model added.
+
+```cpp
+// test_step6_ramulator.cpp: unit tests for Step 6 (remote-vault network penalty).
+// Drives Ramulator's HMC model directly through RamulatorWrapper, without ZSim.
+// usage: ./test_step6_ramulator CORES MODE(pim|host) OVERHEAD(on|off) HMC_CONFIG
+// Build and run all cases: make test6
+//
+// In PIM mode every request carries depart_hmc, the memory cycle at which the vault
+// finished it. The test records the cycle at which the requester's callback runs;
+// the difference is the network delay the model added.
+#include "RamulatorWrapper.h"
+#include "Request.h"
+#include "StatType.h"
+
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace ramulator;
+
+static const int VAULTS = 32;     // HMC_4GB in HMC-config.cfg
+static const double TCK = 0.8;    // H1MC_2500: ns per memory cycle
+static int g_pass = 0, g_fail = 0;
+#define CHECK(cond, ...) do {                                          \
+        if (cond) { g_pass++; }                                        \
+        else { g_fail++; std::printf("  FAIL %s:%d: ", __FILE__, __LINE__); \
+               std::printf(__VA_ARGS__); std::printf("\n"); }          \
+    } while (0)
+
+static double read_scalar(const std::string &file, const std::string &name) {
+    std::ifstream in(file);
+    std::string line;
+    while (std::getline(in, line)) {
+        std::istringstream ls(line);
+        std::string key, val;
+        ls >> key >> val;
+        if (key == "ramulator." + name) return std::atof(val.c_str());
+    }
+    return -1;
+}
+
+static unsigned g_seed = 4242;
+static unsigned rnd() { g_seed = g_seed * 1103515245u + 12345u; return g_seed >> 8; }
+static long addr_in_vault(int v, int line) {
+    long high = rnd() & ((1L << 19) - 1);           // bits 13..31
+    return (high << 13) | ((long)v << 8) | ((long)line << 6);
+}
+
+// Expected delay: DAMOV's mesh, vault v at (v / 6, v % 6), core c at its home
+// vault c % 32; 6 cycles per hop for a read, 5 for a write.
+static int hops(int c, int v) {
+    int o = c % VAULTS;
+    return std::abs(v / 6 - o / 6) + std::abs(v % 6 - o % 6);
+}
+static int expected_delay(int c, int v, bool write, bool overhead) {
+    if (!overhead) return 0;
+    return hops(c, v) * (write ? 5 : 6);
+}
+
+struct Sent {
+    int c, v; bool write; long issued, done_vault, delivered;
+    Sent(int c_, int v_, bool w_) : c(c_), v(v_), write(w_), issued(-1), done_vault(-1), delivered(-1) {}
+};
+
+int main(int argc, char **argv) {
+    if (argc < 5) {
+        std::fprintf(stderr, "usage: %s CORES MODE(pim|host) OVERHEAD(on|off) HMC_CONFIG\n", argv[0]);
+        return 2;
+    }
+    int cores = std::atoi(argv[1]);
+    bool pim = std::string(argv[2]) == "pim";
+    bool overhead = std::string(argv[3]) == "on";
+    std::string stats = std::string("step6_") + argv[1] + "_" + argv[2] + "_" + argv[3] + ".stats";
+    std::printf("Ramulator network penalty: cores=%d mode=%s overhead=%s\n",
+                cores, pim ? "pim" : "host", overhead ? "on" : "off");
+
+    Stats_ramulator::statlist.output(stats);
+    RamulatorWrapper mem(argv[4], cores, 64, pim, false, "step6", overhead);
+
+    long now = 0;                       // memory cycles ticked so far
+    std::vector<Sent> sent;
+    sent.reserve(100000);
+    auto tick = [&]() { mem.tick(); now++; };
+    auto issue = [&](int c, int v, bool write) {
+        sent.push_back(Sent(c, v, write));
+        size_t id = sent.size() - 1;
+        auto cb = [&, id](Request &r) {
+            sent[id].delivered = now + 1;     // the callback runs inside tick number now+1
+            sent[id].done_vault = r.depart_hmc;
+        };
+        Request req(addr_in_vault(v, rnd() % 4), write ? Request::Type::WRITE : Request::Type::READ, cb, c);
+        while (!mem.send(req)) tick();
+        sent[id].issued = now;
+    };
+    auto drain = [&]() {
+        for (int i = 0; i < 20000; i++) tick();
+    };
+
+    // Phase A: one request at a time, every core in a sample to every vault,
+    // reads and writes.
+    std::vector<int> sample;
+    for (int c = 0; c < cores; c++)
+        if (c < 2 || c % 7 == 0 || c == 31 || c == 32 || c == 33 || c == cores - 1) sample.push_back(c);
+    size_t phaseA_begin = sent.size();
+    for (int c : sample)
+        for (int v = 0; v < VAULTS; v++)
+            for (int w = 0; w < 2; w++) {
+                issue(c, v, w == 1);
+                size_t id = sent.size() - 1;
+                for (int i = 0; i < 5000 && sent[id].delivered < 0; i++) tick();
+            }
+    size_t phaseA_end = sent.size();
+
+    // Phase B: many requests in flight at once (every core reads all 32 vaults
+    // back to back), so a local response must not wait behind a remote one.
+    size_t phaseB_begin = sent.size();
+    for (int c = 0; c < cores; c++)
+        for (int k = 0; k < VAULTS; k++) issue(c, (c * 7 + k * 13) % VAULTS, false);
+    drain();
+    size_t phaseB_end = sent.size();
+
+    mem.finish();
+    Stats_ramulator::statlist.printall();
+
+    // T1: every request was answered exactly once.
+    std::printf("T1 every request answered\n");
+    int missing = 0;
+    for (auto &s : sent) if (s.delivered < 0) missing++;
+    CHECK(missing == 0, "%d of %zu requests never answered", missing, sent.size());
+
+    if (pim) {
+        // T2: delay after the vault = expected (0 when off, 6/5 cycles per hop when on).
+        std::printf("T2 network delay per request (one at a time)\n");
+        int bad = 0;
+        for (size_t i = phaseA_begin; i < phaseA_end; i++) {
+            Sent &s = sent[i];
+            long got = s.delivered - s.done_vault;
+            long want = expected_delay(s.c, s.v, s.write, overhead);
+            if (got != want && bad++ < 5)
+                std::printf("  core %d -> vault %d %s: delay %ld, expected %ld\n",
+                            s.c, s.v, s.write ? "write" : "read", got, want);
+        }
+        CHECK(bad == 0, "%d requests with the wrong delay", bad);
+
+        // T3: local accesses never pay, including cores 32..63 (DAMOV placed core
+        // c >= 32 at mesh position c, outside the 6x6 mesh).
+        std::printf("T3 local accesses pay nothing (all cores)\n");
+        int bad_local = 0;
+        for (size_t i = phaseA_begin; i < phaseB_end; i++) {
+            Sent &s = sent[i];
+            if (s.v == s.c % VAULTS && s.delivered - s.done_vault != 0) bad_local++;
+        }
+        CHECK(bad_local == 0, "%d local requests were delayed", bad_local);
+
+        // T4: with many requests in flight each still gets exactly its own delay
+        // (no head-of-line blocking behind a remote response).
+        std::printf("T4 network delay per request (all in flight)\n");
+        int bad_b = 0;
+        for (size_t i = phaseB_begin; i < phaseB_end; i++) {
+            Sent &s = sent[i];
+            if (s.delivered - s.done_vault != expected_delay(s.c, s.v, s.write, overhead)) bad_b++;
+        }
+        CHECK(bad_b == 0, "%d of %zu in-flight requests with the wrong delay", bad_b, phaseB_end - phaseB_begin);
+
+        // T5: statistics: total delay cycles and average penalty per remote request.
+        std::printf("T5 statistics\n");
+        double total = 0, remote = 0;
+        for (auto &s : sent) {
+            total += expected_delay(s.c, s.v, s.write, overhead);
+            if (s.v != s.c % VAULTS) remote++;
+        }
+        double cyc = read_scalar(stats, "network_delay_cycles");
+        double avg = read_scalar(stats, "remote_penalty_ns_avg");
+        CHECK(cyc == total, "network_delay_cycles %g, expected %g", cyc, total);
+        double want_avg = remote > 0 ? total * TCK / remote : 0;
+        CHECK(std::fabs(avg - want_avg) < 1e-4, "remote_penalty_ns_avg %g, expected %g", avg, want_avg);
+        if (overhead)
+            std::printf("  average remote penalty: %.3f ns (%.0f remote requests)\n", avg, remote);
+    } else {
+        // T6: host mode: the flag changes nothing and no delay is counted.
+        std::printf("T6 host mode: no network delay counted\n");
+        double cyc = read_scalar(stats, "network_delay_cycles");
+        CHECK(cyc == 0, "host mode counted %g network delay cycles", cyc);
+    }
+
+    // Host-mode latencies must not depend on the flag: print a fingerprint the
+    // Makefile compares between the on and off runs.
+    if (!pim) {
+        unsigned long long fp = 1469598103934665603ull;
+        for (auto &s : sent) { fp ^= (unsigned long long)(s.delivered - s.issued); fp *= 1099511628211ull; }
+        std::printf("host latency fingerprint: %llx\n", fp);
+    }
+
+    std::printf("%d checks passed, %d failed\n", g_pass, g_fail);
+    return g_fail != 0;
+}
+```
+
+### Edit to `simulator/tests/alignagg/Makefile`
+
+Find:
+
+```make
+test: test_step3_ramulator
+```
+
+Add directly **before** it:
+
+```make
+test_step6_ramulator: test_step6_ramulator.cpp $(RAM)/libramulator.so
+	$(CXX) $(CXXFLAGS) -o $@ $< -L$(RAM) -lramulator -Wl,-rpath,$(abspath $(RAM))
+
+```
+
+Find:
+
+```make
+	@echo "STEP 3 RAMULATOR TESTS PASSED"
+```
+
+Add directly after it (recipe lines start with a **tab**):
+
+```make
+
+test6: test_step6_ramulator
+	./test_step6_ramulator 64 pim on $(CONFIG)
+	./test_step6_ramulator 64 pim off $(CONFIG)
+	./test_step6_ramulator 32 pim on $(CONFIG)
+	./test_step6_ramulator 4 pim on $(CONFIG)
+	./test_step6_ramulator 4 host on $(CONFIG) > step6_host_on.out; st=$$?; cat step6_host_on.out; exit $$st
+	./test_step6_ramulator 4 host off $(CONFIG) > step6_host_off.out; st=$$?; cat step6_host_off.out; exit $$st
+	@a=$$(grep fingerprint step6_host_on.out); b=$$(grep fingerprint step6_host_off.out); \
+	  if [ -n "$$a" ] && [ "$$a" = "$$b" ]; then echo "host latencies identical with and without the flag"; \
+	  else echo "FAIL: host latencies differ with the flag"; exit 1; fi
+	@echo "STEP 6 RAMULATOR TESTS PASSED"
+```
+
+Replace the `clean` recipe line
+
+```make
+	rm -f test_step3_ramulator step3_*.stats
+```
+
+with
+
+```make
+	rm -f test_step3_ramulator step3_*.stats test_step6_ramulator step6_*.stats step6_*.out
+```
+
+and the last line `.PHONY: test clean` with `.PHONY: test test6 clean`.
+
+### Step 6 unit tests
+
+| Test | What it checks |
+|---|---|
+| T1 | every request is answered exactly once |
+| T2 | one request at a time, sampled cores (0, 1, multiples of 7, 31, 32, 33, last) to all 32 vaults, reads and writes: added delay = 6 × hops (read) / 5 × hops (write) with the flag on, 0 with it off |
+| T3 | no local access is ever delayed, including cores 32..63 |
+| T4 | every core reads all 32 vaults back to back (many requests in flight): each response still gets exactly its own delay (no head-of-line blocking) |
+| T5 | `network_delay_cycles` = sum of expected delays; `remote_penalty_ns_avg` = that × 0.8 ns / remote requests |
+| T6 | host mode counts no delay, and its latencies are identical with the flag on and off |
+
+Runs: 64 cores on/off, 32 on, 4 on (PIM); 4 cores host on/off.
+
+**Checked in the cloud session** (Ramulator built from this repo with the newer g++ and
+`-include cstdint`): all runs pass; average remote penalty 18.2 ns (64 cores), 18.0 ns (32), 19.0 ns (4);
+host fingerprints identical; Step 3's tests still pass. Planted bugs, each caught: DAMOV's original
+code (no delay: 4 failures), old core position (5), head-of-line delivery (1), delay one cycle too
+long (2), statistic not counted (2).
+
+### Run (inside the container)
+
+**6a. Unit tests** (rebuild Ramulator first):
+
+```bash
+cd /DAMOV/simulator && sh scripts/compile.sh r
+```
+
+```bash
+cd /DAMOV/simulator/tests/alignagg && make test6 && make test
+```
+
+Pass condition: `STEP 6 RAMULATOR TESTS PASSED` and `STEP 3 RAMULATOR TESTS PASSED`.
+
+**6b. ZSim: does the penalty show up in run time?** Keep the Step 5 results as the "no penalty"
+reference, rerun the NDP designs, and add 64 cores:
+
+```bash
+cd /DAMOV/simulator && sh scripts/compile.sh z && mv zsim_stats/smoke5 zsim_stats/smoke5_nopenalty
+```
+
+```bash
+bash scripts/alignagg_configs.sh --tag s6 --designs ndp_cm,ndp_aa --models tiny --clients 8 --variants dense --cores 4,32,64
+```
+
+```bash
+bash scripts/alignagg_run.sh config_files/s6/runlist.txt && bash tests/alignagg/check_step5.sh config_files/s6/manifest.csv
+```
+
+```bash
+for f in zsim_stats/smoke5_nopenalty/ndp_*/*/*.zsim.out zsim_stats/s6/*/*/*.zsim.out; do b=${f%.zsim.out}; printf "%-50s cycles %12s  penalty_ns %s\n" "$b" "$(awk '/^ *cycles:/ {if ($2 > m) m = $2} END {print m}' "$f")" "$(awk '$1 == "ramulator.remote_penalty_ns_avg" {print $2}' "$b.ramulator.stats")"; done
+```
+
+Pass conditions:
+
+- 6 of 6 runs done; `STEP 5 RUN CHECK PASSED` (`ndp_cm` ≈ 0.97, `ndp_aa` ≈ 0.875 at 4 cores
+  and ≈ 0 at 32 and 64 cores; same checksum).
+- `remote_penalty_ns_avg` empty for the `smoke5_nopenalty` runs (old Ramulator) and about
+  15–20 ns for the new ones.
+- Cycles: `ndp_cm` clearly slower than its no-penalty run (almost every access is remote);
+  `ndp_aa` at 32 cores about the same (almost nothing is remote).

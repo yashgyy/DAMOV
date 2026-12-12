@@ -40,6 +40,9 @@ protected:
   VectorStat local_vault_requests;
   VectorStat remote_vault_requests;
   ScalarStat remote_vault_fraction;
+  // ALIGNAGG step 6: remote-vault network penalty actually applied
+  ScalarStat network_delay_cycles;
+  ScalarStat remote_penalty_ns_avg;
   ScalarStat physical_page_replacement;
   ScalarStat maximum_internal_bandwidth;
   ScalarStat maximum_link_bandwidth;
@@ -90,6 +93,9 @@ protected:
   bool num_cores;
 public:
     long clk = 0;
+    // ALIGNAGG step 6: responses held back by the remote-vault network delay
+    struct DelayedResponse { long ready; Request req; };
+    vector<DelayedResponse> net_delayed;
     bool pim_mode_enabled = false;
     bool network_overhead = false;
 
@@ -269,6 +275,16 @@ public:
         remote_vault_fraction
             .name("remote_vault_fraction")
             .desc("PIM mode: remote / (local + remote) vault requests")
+            .precision(6)
+            ;
+        network_delay_cycles
+            .name("network_delay_cycles")
+            .desc("PIM mode: total cycles of remote-vault network delay added to requests")
+            .precision(0)
+            ;
+        remote_penalty_ns_avg
+            .name("remote_penalty_ns_avg")
+            .desc("PIM mode: average network delay per remote-vault request (ns)")
             .precision(6)
             ;
         ramulator_active_cycles
@@ -568,6 +584,18 @@ public:
         for (auto logic_layer : logic_layers) {
           logic_layer->tick();
         }
+
+        // ALIGNAGG step 6: deliver responses whose network delay has passed (in order)
+        if (!net_delayed.empty()) {
+          vector<Request> ready;
+          size_t keep = 0;
+          for (size_t i = 0; i < net_delayed.size(); i++) {
+            if (net_delayed[i].ready <= clk) ready.push_back(net_delayed[i].req);
+            else net_delayed[keep++] = net_delayed[i];
+          }
+          net_delayed.resize(keep, DelayedResponse{0, Request()});
+          for (auto& r : ready) r.callback(r);
+        }
     }
 
     int assign_tag(int slid) {
@@ -734,8 +762,13 @@ public:
             int vault_destination_x = req.addr_vec[int(HMC::Level::Vault)]/6;
             int vault_destination_y = req.addr_vec[int(HMC::Level::Vault)]%6;
 
-            int vault_origin_x = req.coreid/6;
-            int vault_origin_y = req.coreid%6;
+            // ALIGNAGG step 6: core c sits at its home vault c % 32 (cores 32..63 share
+            // vaults 0..31); DAMOV used the core id itself, which puts cores >= 32 outside
+            // the mesh and makes their local accesses pay hops.
+            int num_vaults_mesh = spec->org_entry.count[int(HMC::Level::Vault)];
+            int origin_vault = req.coreid >= 0 ? req.coreid % num_vaults_mesh : 0;
+            int vault_origin_x = origin_vault/6;
+            int vault_origin_y = origin_vault%6;
 
             int hops = abs(vault_destination_x - vault_origin_x) + abs(vault_destination_y - vault_origin_y);
             if(!network_overhead) hops = 0;
@@ -750,9 +783,22 @@ public:
             }
             req.hops = hops;
 
+            // ALIGNAGG step 6: DAMOV computed hops but never used them. Hold the
+            // response back by `hops` memory cycles before the requester sees it.
+            if (hops > 0) {
+              auto orig_cb = req.callback;
+              long delay = hops;
+              req.callback = [this, orig_cb, delay](Request& r) {
+                Request d = r;
+                d.callback = orig_cb;
+                net_delayed.push_back(DelayedResponse{clk + delay, d});
+              };
+            }
+
             if(!ctrls[req.addr_vec[int(HMC::Level::Vault)]] -> receive(req)){
               return false;
             }
+            network_delay_cycles += hops;
 
             if (req.type == Request::Type::READ) {
                 ++num_read_requests[coreid];
@@ -846,6 +892,8 @@ public:
       // ALIGNAGG: fraction of PIM requests that left the core's home vault
       double local_total = local_vault_requests.total();
       double remote_total = remote_vault_requests.total();
+      remote_penalty_ns_avg = remote_total > 0
+          ? network_delay_cycles.value() * clk_ns() / remote_total : 0.0;
       remote_vault_fraction = (local_total + remote_total > 0)
           ? remote_total / (local_total + remote_total) : 0.0;
     }

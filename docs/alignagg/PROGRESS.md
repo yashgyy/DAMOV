@@ -14,8 +14,8 @@ this branch under `workloads/fedavg/`, identical to the guide.
 | 2 | Choose ALIGNAGG work by the core a thread runs on (`getcpu`) | Done | 411 + 392 checks + end-to-end | 2026-12-12 |
 | 3 | Ramulator local/remote vault counters + first ZSim smoke test | Done | Ramulator unit test (3 runs) + ZSim smoke test (S1–S5) | 2026-12-12 |
 | 4 | Extensions: fold-on-arrival and sparse top-k | Done | 411 + 392 + 919 checks + 4 end-to-end; 2 ZSim smoke runs | 2026-12-12 |
-| 5 | Register the workload with DAMOV-SIM (config generator, runner, checker) | Done (part 3 waiting) | 38 unit checks (bash); 8-run ZSim mini-sweep (C1–C5); prefetcher fix at 4/16/32/64 cores; DDR4 host smoke run | 2026-12-12 |
-| 6 | 64-core NDP mapping in the hop model | Not started | — | — |
+| 5 | Register the workload with DAMOV-SIM (config generator, runner, checker) | Done | 38 unit checks (bash); 8-run ZSim mini-sweep (C1–C5); prefetcher fix at 4/16/32/64 cores; DDR4 host smoke run | 2026-12-12 |
+| 6 | Remote-vault penalty actually applied; correct for 64 NDP cores | Waiting for you | Ramulator test (6 runs, T1–T6) + ZSim runs at 4/32/64 cores | — |
 | 7 | Run the sweep | Not started | — | — |
 | 8 | Extract metrics and energy, fill in the paper | Not started | — | — |
 
@@ -170,7 +170,7 @@ not guaranteed to run on core t.
 | Date | Decision | Reason |
 |---|---|---|
 | 2026-12-10 | Keep DAMOV's default address mapping (`RoCoBaVa`) and build ALIGNAGG's unit regions from 256 B blocks with vault bits = p | needs no simulator change and leaves the baselines exactly as DAMOV defines them |
-| 2026-12-10 | Use DAMOV's existing NoC hop model (`sim.networkOverhead`) as the remote-access penalty | it already exists; no new penalty code |
+| 2026-12-10 | Use DAMOV's existing NoC hop model (`sim.networkOverhead`) as the remote-access penalty | ~~it already exists; no new penalty code~~ **Corrected in Step 6:** DAMOV computes the hops but never applies them; Step 6 applies them |
 | 2026-12-10 | Compile with `-march=x86-64` (SSE2 only) | the Pin version ZSim uses may not decode AVX |
 | 2026-12-12 | Under ZSim, choose ALIGNAGG work by the core a thread runs on (raw `getcpu` system call), not by OpenMP thread id | ZSim assigns cores in wake-up order; it intercepts `getcpu` and returns the simulated core |
 | 2026-12-12 | Client-major baseline keeps the plain OpenMP split | it represents the natural layout without any placement awareness |
@@ -243,7 +243,26 @@ not guaranteed to run on core t.
   does not noticeably change timing.
 - **Part 3 (2026-12-12): host memory DDR4-2400** (your decision: follow the paper). Generator
   default `--host-mem ddr4`; tests updated (38/38; reverting the default fails T2).
-- **Your run, part 3 (tests + DDR4 host smoke run, 4 simulations):** _pending_
+- **Your run, part 3 (2026-12-12): PASSED.** 38/38 checks; all 4 configs use `DDR4-config.cfg`;
+  4 of 4 runs done (host 14 s / 25 s, host_pref 14 s / 26 s for 4 / 32 cores); check PASSED,
+  remote `-`, checksum 499500.027068. (Rerun of smoke5 + pf with the prefetcher fix also again
+  8/8 + 2/2 and PASSED.)
+
+### Step 6: Remote-vault penalty, 64 NDP cores (Waiting for you)
+
+- **Found:** DAMOV's `HMC_Memory::send` computes hops (6×6 mesh, 6 cycles/hop read, 5 write) into
+  `req.hops`, but nothing reads it: `networkOverhead = true` had no effect, remote accesses cost
+  the same as local ones. Also the mesh origin was the core id, so cores ≥ 32 were outside the
+  mesh. (Step 5's NDP results are therefore "no penalty" results.)
+- **Prepared:** 2026-12-12. 7 edits in `simulator/ramulator/HMC_Memory.h` (origin = home vault
+  c % 32; responses held back `hops` cycles in a per-request queue; stats `network_delay_cycles`,
+  `remote_penalty_ns_avg`); new `tests/alignagg/test_step6_ramulator.cpp`; Makefile target `test6`.
+- Verified in the cloud session: all 6 runs pass; average remote penalty 18.2 / 18.0 / 19.0 ns
+  (64 / 32 / 4 cores); host latencies identical with the flag on/off; Step 3 tests still pass.
+  5 planted bugs caught (original DAMOV code, old origin, head-of-line delivery, off-by-one
+  delay, missing stat).
+- **Your run 6a (unit tests):** _pending_
+- **Your run 6b (ZSim, NDP at 4/32/64 cores vs Step 5 no-penalty runs):** _pending_
 
 ## Environment
 
@@ -258,7 +277,8 @@ not guaranteed to run on core t.
 ## Open issues
 
 - Fold timings include the arrival writes (dense does not); a write-only calibration run may be needed when comparing times (Step 8).
-- 64 NDP cores with 32 vaults: the hop model assumes one core per vault (Step 6).
+- 64 NDP cores with 32 vaults: handled in Step 6 (core c at vault c % 32); waiting for your run.
+- Paper text: the remote penalty is hop-dependent (4.8 ns/hop read, 4.0 ns/hop write, ≈ 18 ns average), not a constant [t]; report the formula and `remote_penalty_ns_avg`.
 - ResNet-50 with K = 128 needs about 13 GB; configurations will be scaled down (Step 7).
 - DAMOV prints no energy directly; an energy model is needed (Step 8).
 - Host DDR4 is DAMOV's 1-channel, 4 GB config; Table I gives no channel count (state it in the paper). Footprints above 4 GB wrap around in Ramulator (only the largest configs).

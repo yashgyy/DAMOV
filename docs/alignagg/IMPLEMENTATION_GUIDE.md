@@ -3449,3 +3449,161 @@ match what Table I says; it is made before the sweep (Step 7).
   the machine has the memory.
 - A finished run leaves `<stats>.done` and is skipped when the run list is started again,
   so a long sweep can be resumed. Delete the `.done` file to rerun one.
+
+### Step 5, part 2: fix a ZSim race with the stream prefetcher
+
+**Found in run 5b:** `host_pref` crashed at 16, 32 and 64 cores (not at 4), every time, with
+
+```
+Failed assertion on build/opt/coherence_ctrls.cpp:125 '*state == S || *state == E'
+```
+
+in an L1 on a GETS, followed by a segfault. `OMP_WAIT_POLICY=PASSIVE` did not help. `host`
+(same cores, no prefetcher) works.
+
+**Cause (from the ZSim source).** Locking in ZSim is hand-over-hand: while a parent cache
+handles a child's request it releases the child's lock (`coherence_ctrls.h`, `startAccess`) and
+takes it back before it returns (`endAccess`). Normally the child's access ends right after
+that, so its freshly filled line is safe. `StreamPrefetcher::access` (`prefetcher.cpp`) sits
+between L1 and L2, and *after* the demand fill it sends one or two prefetches to the L2 with
+the same child lock (`prefetcher.cpp:169`). The L2 releases the L1's lock again for each of
+them. An invalidation that was waiting for that lock (another core writing the same line) then
+removes the line the L1 has just filled, and the L1 finds it in state I.
+
+Why 16, 32 and 64 cores but not 4: the client-major split gives each thread d/T floats. With
+d = 1M that is 250000 floats at T = 4 (exactly 15625 cache lines, so no line is shared) but
+62500 / 31250 / 15625 floats at T = 16 / 32 / 64, which do not end on a line boundary, so
+neighbouring threads share a line of `w` that both write (false sharing). Any program with
+shared or falsely shared lines can hit this.
+
+**Fix:** accept the outcome. The data was delivered, so the load completes. The line is
+gone afterwards, so the next access misses, as on real hardware. Two places:
+
+1. In the L1, allow state I after a GETS fill and count how often it happens (new statistic
+   `GETSInvRace`).
+2. In the filter cache (ZSim's fast path in front of the L1), do not record the line as
+   present if it is no longer valid. Otherwise later loads would keep hitting a line the L1 no
+   longer holds.
+
+Without a prefetcher the race cannot happen: the line is always valid at that point, the new
+check never triggers, and `GETSInvRace` stays 0. So `host`, `ndp_cm` and `ndp_aa` are
+unchanged. The new check is one tag lookup per filter-cache miss.
+
+#### Edit 1: `simulator/src/coherence_ctrls.h` (declare the statistic)
+
+Find:
+
+```cpp
+        Counter sharedRequests;
+```
+
+Add this line directly after it:
+
+```cpp
+        Counter profGETSInvRace; // ALIGNAGG: line invalidated while a prefetcher held our lock open
+```
+
+#### Edit 2: `simulator/src/coherence_ctrls.h` (register the statistic)
+
+Find (in `initStats`, inside `class MESIBottomCC`):
+
+```cpp
+            sharedRequests.init("sharedRequests", "Shared Requests");
+```
+
+Add these two lines directly after it:
+
+```cpp
+            profGETSInvRace.init("GETSInvRace", "GETS fills invalidated before the access ended (prefetcher race)");
+            parentStat->append(&profGETSInvRace);
+```
+
+#### Edit 3: `simulator/src/coherence_ctrls.cpp` (accept state I after a GETS fill)
+
+Find (in `MESIBottomCC::processAccess`, `case GETS:`, around line 124):
+
+```cpp
+                profGETSMiss.inc();
+                assert(*state == S || *state == E);
+```
+
+Replace with:
+
+```cpp
+                profGETSMiss.inc();
+                /* ALIGNAGG: a StreamPrefetcher between this cache and its parent issues its
+                 * prefetches after the demand fill, and the parent releases our lock while it
+                 * handles them. An invalidation from another core can then take the line we
+                 * just filled. The data was delivered, so the access completes; the line is
+                 * simply gone afterwards (the next access misses).
+                 */
+                if (*state == I) profGETSInvRace.inc();
+                assert(*state == S || *state == E || *state == I);
+```
+
+Leave the GETX assertion (`Wrong final state on GETX`) alone: the prefetcher passes GETX
+straight through without prefetching, so it has no such window.
+
+#### Edit 4: `simulator/src/filter_cache.h` (do not cache a line that is gone)
+
+Find (in `replace`):
+
+```cpp
+            uint64_t respCycle  = access(req);
+```
+
+Add directly after it:
+
+```cpp
+
+            /* ALIGNAGG: with a stream prefetcher below this cache the line can be invalidated
+             * before access() returns (see MESIBottomCC GETS). Then do not install it in the
+             * filter, or later accesses would keep hitting a line we no longer hold.
+             */
+            int32_t lineId = array->lookup(pLineAddr, nullptr, false);
+            if (lineId == -1 || !cc->isValid(lineId)) {
+                filterArray[idx].wrAddr = -1L;
+                filterArray[idx].rdAddr = -1L;
+                futex_unlock(&filterLock);
+                return respCycle;
+            }
+```
+
+Reading the L1's tag array here is safe: we hold `filterLock`, and an invalidation of this
+cache must take `filterLock` before it changes any state (`FilterCache::invalidate`).
+
+**Checked in the cloud session:** both edited sources compile (syntax check with Pin's headers);
+ZSim itself cannot be built there (its SConstruct needs Python 2), so the real test is your run
+below.
+
+#### Run (inside the container)
+
+Rebuild ZSim, then delete the old results and rerun Step 5b and the 16/64-core prefetcher runs:
+
+```bash
+cd /DAMOV/simulator && sh scripts/compile.sh z
+```
+
+```bash
+rm -rf zsim_stats/smoke5 zsim_stats/pf
+```
+
+```bash
+bash scripts/alignagg_run.sh config_files/smoke5/runlist.txt && bash scripts/alignagg_run.sh config_files/pf/runlist.txt
+```
+
+```bash
+bash tests/alignagg/check_step5.sh config_files/smoke5/manifest.csv
+```
+
+```bash
+for f in zsim_stats/smoke5/*/*/*.zsim.out zsim_stats/pf/*/*/*.zsim.out; do printf "%-55s %s\n" "$f" "$(awk '/GETSInvRace:/ {s += $2} END {print s + 0}' "$f")"; done
+```
+
+Pass conditions:
+
+- 8 of 8 and 2 of 2 runs done; `STEP 5 RUN CHECK PASSED`.
+- Remote fractions and checksums as in attempt 1 (`ndp_aa` ≈ 0.875 and ≈ 0, `ndp_cm` ≈ 0.97,
+  checksum 499500.027068).
+- `GETSInvRace` is 0 for `host`, `ndp_cm` and `ndp_aa`, and small for `host_pref` at 16/32/64
+  cores (a handful of races out of many accesses).

@@ -122,7 +122,14 @@ uint64_t MESIBottomCC::processAccess(Address lineAddr, uint32_t lineId, AccessTy
                 profGETNetLat.inc(netLat);
                 respCycle += nextLevelLat + netLat;
                 profGETSMiss.inc();
-                assert(*state == S || *state == E);
+                /* ALIGNAGG: a StreamPrefetcher between this cache and its parent issues its
+                 * prefetches after the demand fill, and the parent releases our lock while it
+                 * handles them. An invalidation from another core can then take the line we
+                 * just filled. The data was delivered, so the access completes; the line is
+                 * simply gone afterwards (the next access misses).
+                 */
+                if (*state == I) profGETSInvRace.inc();
+                assert(*state == S || *state == E || *state == I);
             } else {
                 profGETSHit.inc();
             }

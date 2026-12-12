@@ -94,6 +94,7 @@ class MESIBottomCC : public GlobAlloc {
         Counter profPUTS, profPUTX /*received from downstream*/;
         Counter profINV, profINVX, profFWD /*received from upstream*/;
         Counter sharedRequests;
+        Counter profGETSInvRace; // ALIGNAGG: line invalidated while a prefetcher held our lock open
         //Counter profWBIncl, profWBCoh /* writebacks due to inclusion or coherence, received from downstream, does not include PUTS */;
         // TODO: Measuring writebacks is messy, do if needed
         Counter profGETNextLevelLat, profGETNetLat;
@@ -136,6 +137,8 @@ class MESIBottomCC : public GlobAlloc {
             profGETNextLevelLat.init("latGETnl", "GET request latency on next level");
             profGETNetLat.init("latGETnet", "GET request latency on network to next level");
             sharedRequests.init("sharedRequests", "Shared Requests");
+            profGETSInvRace.init("GETSInvRace", "GETS fills invalidated before the access ended (prefetcher race)");
+            parentStat->append(&profGETSInvRace);
             
             parentStat->append(&profGETSHit);
             parentStat->append(&profGETXHit);

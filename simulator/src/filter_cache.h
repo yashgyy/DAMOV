@@ -134,6 +134,18 @@ class FilterCache : public Cache {
             MemReq req = {pLineAddr, isLoad? GETS : GETX, 0, &dummyState, curCycle, &filterLock, dummyState, srcId, reqFlags};
             uint64_t respCycle  = access(req);
 
+            /* ALIGNAGG: with a stream prefetcher below this cache the line can be invalidated
+             * before access() returns (see MESIBottomCC GETS). Then do not install it in the
+             * filter, or later accesses would keep hitting a line we no longer hold.
+             */
+            int32_t lineId = array->lookup(pLineAddr, nullptr, false);
+            if (lineId == -1 || !cc->isValid(lineId)) {
+                filterArray[idx].wrAddr = -1L;
+                filterArray[idx].rdAddr = -1L;
+                futex_unlock(&filterLock);
+                return respCycle;
+            }
+
             //Due to the way we do the locking, at this point the old address might be invalidated, but we have the new address guaranteed until we release the lock
 
             //Careful with this order

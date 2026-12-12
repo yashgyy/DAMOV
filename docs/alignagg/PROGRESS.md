@@ -183,6 +183,7 @@ not guaranteed to run on core t.
 | 2026-12-12 | Own config generator (`alignagg_configs.sh`) instead of DAMOV's `generate_config_files.py` | DAMOV's needs Python, has fixed core counts, and cannot set layout, affinity or NDP options per run |
 | 2026-12-12 | NDP configs set `networkOverhead = true`; instruction limits raised to 2·10¹¹ | remote vault accesses must pay the hop latency; the templates' 10⁹ cuts large runs short |
 | 2026-12-12 | Step 5 tools in bash + sed + POSIX awk, no Python | Python cannot be used on the host or in the container |
+| 2026-12-12 | Fix the prefetcher race in ZSim (accept a GETS fill that is invalidated at once; keep it out of the filter cache) rather than drop `host_pref` or change the workload | the host+prefetcher baseline is in the paper; the fix matches what hardware does and changes nothing for designs without a prefetcher |
 | 2026-12-12 | Expected ALIGNAGG remote fraction is `1 − min(T, 32)/32`, not 0, for T < 32 NDP cores | with fewer cores than vaults, cores must also process vaults that have no core |
 
 ### Step 5: Register the workload with DAMOV-SIM (Waiting for you)
@@ -220,7 +221,15 @@ not guaranteed to run on core t.
   them (`coherence_ctrls.h:324`). Another core can then invalidate the line the L1 has just
   filled, and the L1 finds it in state I. This needs a line that many cores share; with 32
   threads the likely one is the OpenMP barrier, which threads spin on.
-- **Your run 5b, attempt 2:** _pending_ (passive OpenMP waiting; `host_pref` at 16 and 64 cores)
+- **Your run 5b, attempt 2 (2026-12-12):** `OMP_WAIT_POLICY=PASSIVE` still crashes at 32 cores;
+  `host_pref` also crashes at 16 and 64 cores (same assertion). Not 4 cores: with d = 1M each
+  thread's share of `w` ends on a cache-line boundary only at T = 4, so the crash needs threads
+  that share a line (false sharing at chunk edges).
+- **Fix prepared (Step 5 part 2):** 4 edits in ZSim (`coherence_ctrls.h` ×2, `coherence_ctrls.cpp`,
+  `filter_cache.h`). Accept state I after a GETS fill, count it (`GETSInvRace`), and do not put a
+  line that is already gone into the filter cache. No effect without a prefetcher. Syntax-checked here;
+  ZSim cannot be built in the cloud session (SConstruct needs Python 2).
+- **Your run 5b, attempt 3 (after the fix):** _pending_
 
 ## Environment
 
@@ -239,5 +248,5 @@ not guaranteed to run on core t.
 - ResNet-50 with K = 128 needs about 13 GB; configurations will be scaled down (Step 7).
 - DAMOV prints no energy directly; an energy model is needed (Step 8).
 - **Decision needed (before Step 7):** host memory. Paper Table I says DDR4-2400; DAMOV's host templates use HMC. Generator supports both (`--host-mem hmc|ddr4`, default `hmc`).
-- ZSim stream prefetcher race crashes `host_pref` at 32 cores (see Step 5 log); fix or work around before Step 7.
+- ZSim stream prefetcher race crashed `host_pref` at 16/32/64 cores; fix in Step 5 part 2, waiting for your run.
 - Sparse ALIGNAGG showed 4.5% remote at the tiny size; recheck at real model sizes (Step 7).

@@ -14,7 +14,7 @@ this branch under `workloads/fedavg/`, identical to the guide.
 | 2 | Choose ALIGNAGG work by the core a thread runs on (`getcpu`) | Done | 411 + 392 checks + end-to-end | 2026-12-12 |
 | 3 | Ramulator local/remote vault counters + first ZSim smoke test | Done | Ramulator unit test (3 runs) + ZSim smoke test (S1–S5) | 2026-12-12 |
 | 4 | Extensions: fold-on-arrival and sparse top-k | Done | 411 + 392 + 919 checks + 4 end-to-end; 2 ZSim smoke runs | 2026-12-12 |
-| 5 | Register the workload with DAMOV-SIM (config generator, runner, checker) | Waiting for you | 38 unit checks (bash); 8-run ZSim mini-sweep (C1–C5) | — |
+| 5 | Register the workload with DAMOV-SIM (config generator, runner, checker) | Done | 38 unit checks (bash); 8-run ZSim mini-sweep (C1–C5); prefetcher fix at 4/16/32/64 cores | 2026-12-12 |
 | 6 | 64-core NDP mapping in the hop model | Not started | — | — |
 | 7 | Run the sweep | Not started | — | — |
 | 8 | Extract metrics and energy, fill in the paper | Not started | — | — |
@@ -186,7 +186,7 @@ not guaranteed to run on core t.
 | 2026-12-12 | Fix the prefetcher race in ZSim (accept a GETS fill that is invalidated at once; keep it out of the filter cache) rather than drop `host_pref` or change the workload | the host+prefetcher baseline is in the paper; the fix matches what hardware does and changes nothing for designs without a prefetcher |
 | 2026-12-12 | Expected ALIGNAGG remote fraction is `1 − min(T, 32)/32`, not 0, for T < 32 NDP cores | with fewer cores than vaults, cores must also process vaults that have no core |
 
-### Step 5: Register the workload with DAMOV-SIM (Waiting for you)
+### Step 5: Register the workload with DAMOV-SIM (Done)
 
 - **Prepared:** 2026-12-12. Four new files, no existing file changed:
   `simulator/scripts/alignagg_configs.sh`, `simulator/scripts/alignagg_run.sh`,
@@ -229,7 +229,17 @@ not guaranteed to run on core t.
   `filter_cache.h`). Accept state I after a GETS fill, count it (`GETSInvRace`), and do not put a
   line that is already gone into the filter cache. No effect without a prefetcher. Syntax-checked here;
   ZSim cannot be built in the cloud session (SConstruct needs Python 2).
-- **Your run 5b, attempt 3 (after the fix):** _pending_
+- **Your run 5b, attempt 3 (after the fix, 2026-12-12): PASSED.** 8 of 8 and 2 of 2 runs done,
+  `STEP 5 RUN CHECK PASSED`.
+  | design | 4 cores | 32 cores |
+  |---|---|---|
+  | host | 0.0000 | 0.0000 |
+  | host_pref | 0.0000 | 0.0000 |
+  | ndp_cm | 0.9688 | 0.9686 |
+  | ndp_aa | 0.8748 | 0.0091 |
+  All checksums 499500.027068. `GETSInvRace`: 0 for host, ndp_cm and ndp_aa (no prefetcher, as
+  expected); host_pref 0 at 4 cores, 1 at 16, 10 at 32, 1 at 64. The race is rare, so the fix
+  does not noticeably change timing.
 
 ## Environment
 
@@ -248,5 +258,5 @@ not guaranteed to run on core t.
 - ResNet-50 with K = 128 needs about 13 GB; configurations will be scaled down (Step 7).
 - DAMOV prints no energy directly; an energy model is needed (Step 8).
 - **Decision needed (before Step 7):** host memory. Paper Table I says DDR4-2400; DAMOV's host templates use HMC. Generator supports both (`--host-mem hmc|ddr4`, default `hmc`).
-- ZSim stream prefetcher race crashed `host_pref` at 16/32/64 cores; fix in Step 5 part 2, waiting for your run.
+- ~~ZSim stream prefetcher race~~ fixed in Step 5 part 2 (verified at 4/16/32/64 cores).
 - Sparse ALIGNAGG showed 4.5% remote at the tiny size; recheck at real model sizes (Step 7).

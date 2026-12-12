@@ -13,8 +13,8 @@ this branch under `workloads/fedavg/`, identical to the guide.
 | 1 | Dense FedAvg workload: client-major and ALIGNAGG layouts | Done | 411 checks + end-to-end | 2026-12-12 |
 | 2 | Choose ALIGNAGG work by the core a thread runs on (`getcpu`) | Done | 411 + 392 checks + end-to-end | 2026-12-12 |
 | 3 | Ramulator local/remote vault counters + first ZSim smoke test | Done | Ramulator unit test (3 runs) + ZSim smoke test (S1–S5) | 2026-12-12 |
-| 4 | Extensions: fold-on-arrival and sparse top-k | Waiting for you | 411 + 392 + 919 checks + 4 end-to-end; 2 ZSim smoke runs | — |
-| 5 | Register the workload with DAMOV-SIM (command file, configs) | Not started | — | — |
+| 4 | Extensions: fold-on-arrival and sparse top-k | Done | 411 + 392 + 919 checks + 4 end-to-end; 2 ZSim smoke runs | 2026-12-12 |
+| 5 | Register the workload with DAMOV-SIM (config generator, runner, checker) | Waiting for you | 28 unit checks; 8-run ZSim mini-sweep (C1–C5) | — |
 | 6 | 64-core NDP mapping in the hop model | Not started | — | — |
 | 7 | Run the sweep | Not started | — | — |
 | 8 | Extract metrics and energy, fill in the paper | Not started | — | — |
@@ -135,7 +135,7 @@ not guaranteed to run on core t.
   - Added `simulator/tests/alignagg/Makefile`
   - Added `simulator/tests/alignagg/smoke_step3.sh`
 
-### Step 4: Fold-on-arrival and sparse top-k (Waiting for you)
+### Step 4: Fold-on-arrival and sparse top-k (Done)
 
 - **Prepared:** 2026-12-12. Verified in the cloud session: Step 1/2/4 tests 411 + 392 + 919
   checks pass, 4 end-to-end checks pass, no warnings. Planted bugs caught: fold never
@@ -146,9 +146,18 @@ not guaranteed to run on core t.
   Cause: Edit 2 replaced the `AFFINITY` enum line instead of adding the `VARIANT` line
   after it. Fix: restore `enum { AFFINITY_THREAD_ID = 0, AFFINITY_CORE_ID = 1 };`. Guide
   updated with a `grep` check.
-- **Your run 4a, attempt 2:** _pending_
-- **Your run 4b (ZSim, fold: `V=1 PARAM=2`):** _pending_
-- **Your run 4b (ZSim, sparse: `V=2 PARAM=1`):** _pending_
+- **Your run 4a, attempt 2 (2026-12-12): PASSED**: 411 / 392 / 919 checks, all 4
+  end-to-end lines OK.
+- **Your run 4b (ZSim, fold: `V=1 PARAM=2`): PASSED**: remote fraction aa_core 0.001363,
+  cm 0.968632, aa_thread 0.968753 (slot map scrambled). Checksum 499500.027068 in all three.
+- **Your run 4b (ZSim, sparse: `V=2 PARAM=1`): PASSED**: aa_core 0.045183, cm 0.969099,
+  aa_thread 0.045308. Checksum 4995.000275.
+  - In this run ZSim happened to place thread t on core t (identity slot map), so
+    aa_thread was also local: the thread-id diagnostic is only informative when the map
+    is scrambled. ZSim's placement varies between runs, which is why Step 2 is needed.
+  - The 4.5% remote in sparse ALIGNAGG comes from fixed costs (bucket headers, stack,
+    OpenMP runtime) that are large relative to the tiny 1% workload; expected to shrink
+    at real model sizes (checked in Step 7).
 - **Changes:**
   - Edited `workloads/fedavg/fedavg.c` (usage comment; `VARIANT` enum; extension code
     above `main`; new `main` with `VARIANT`/`PARAM` and a `footprint:` line)
@@ -171,6 +180,22 @@ not guaranteed to run on core t.
 | 2026-12-12 | Sparse ALIGNAGG: max(T, 32) buckets, bucket = the slot owning the index's block; each bucket in a per-vault arena | every pair and every `w` update local; no barriers; same ownership as dense |
 | 2026-12-12 | Sparse client-major: split each client's list, barrier per client | natural baseline that stays race-free without atomics |
 | 2026-12-12 | Test Ramulator through `RamulatorWrapper` in a standalone C++ program | checks the counters and the vault mapping without needing ZSim |
+| 2026-12-12 | Own config generator (`alignagg_configs.py`) instead of DAMOV's `generate_config_files.py` | DAMOV's is Python 2 only, has fixed core counts, and cannot set layout, affinity or NDP options per run |
+| 2026-12-12 | NDP configs set `networkOverhead = true`; instruction limits raised to 2·10¹¹ | remote vault accesses must pay the hop latency; the templates' 10⁹ cuts large runs short |
+| 2026-12-12 | Expected ALIGNAGG remote fraction is `1 − min(T, 32)/32`, not 0, for T < 32 NDP cores | with fewer cores than vaults, cores must also process vaults that have no core |
+
+### Step 5: Register the workload with DAMOV-SIM (Waiting for you)
+
+- **Prepared:** 2026-12-12. Four new files, no existing file changed:
+  `simulator/scripts/alignagg_configs.py`, `simulator/scripts/alignagg_run.sh`,
+  `simulator/tests/alignagg/check_step5.py`, `simulator/tests/alignagg/test_step5_configs.py`.
+- Verified in the cloud session: 28/28 unit checks pass (Python 3). Runner tested with a
+  fake ZSim running the real `fedavg` over 24 configs (2 jobs): all done; rerun skipped
+  all 24; checker PASSED; a forced crash makes the runner exit 1 and the checker report C1/C2.
+  Found and fixed: `SIM` not exported to parallel workers (blank log path in the failure message).
+  Python 2.7 not tested (not available in the cloud session).
+- **Your run 5a (unit tests):** _pending_
+- **Your run 5b (mini-sweep, tiny, K = 8, dense, 4 and 32 cores):** _pending_
 
 ## Environment
 
@@ -187,3 +212,5 @@ not guaranteed to run on core t.
 - 64 NDP cores with 32 vaults: the hop model assumes one core per vault (Step 6).
 - ResNet-50 with K = 128 needs about 13 GB; configurations will be scaled down (Step 7).
 - DAMOV prints no energy directly; an energy model is needed (Step 8).
+- **Decision needed (before Step 7):** host memory. Paper Table I says DDR4-2400; DAMOV's host templates use HMC. Generator supports both (`--host-mem hmc|ddr4`, default `hmc`).
+- Sparse ALIGNAGG showed 4.5% remote at the tiny size; recheck at real model sizes (Step 7).

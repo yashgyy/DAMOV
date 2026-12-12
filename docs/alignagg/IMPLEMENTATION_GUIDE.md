@@ -1812,3 +1812,919 @@ sudo chown -R neardata_fedavg:"$(id -gn neardata_fedavg)" /home/neardata_fedavg/
   reports the measured fractions.
 - If S4 fails while S2 passes, the vault mapping differs from `(addr >> 8) & 31` in this
   build (for example a different `addressing_type` or `maxblock` in `HMC-config.cfg`).
+
+---
+
+## Step 4: Extensions: fold-on-arrival and sparse top-k
+
+**Goal:** the two variants of Section II.C and II.D, selectable with a new `VARIANT`
+argument, both for the client-major baseline and for ALIGNAGG, with results bit-identical
+between layouts.
+
+New command line: `fedavg THREADS LAYOUT D K [AFFINITY] [VARIANT] [PARAM]`
+
+| VARIANT | Meaning | PARAM |
+|---|---|---|
+| 0 (default) | dense, as in Steps 1–3 | unused |
+| 1 | fold-on-arrival | client slots S (default 2) |
+| 2 | sparse top-k | density in percent (default 1) |
+
+Old command lines (4 or 5 arguments) behave exactly as before.
+
+### Design: fold-on-arrival (Section II.C)
+
+- Only **S client slots** exist (a ring); client k arrives in slot `k % S`. Memory:
+  (S + 1)·d instead of (K + 1)·d. For K = 128, S = 2 that is a **43× smaller** footprint.
+- For each client in order, every block is folded into the accumulator, `w += αₖ·uₖ`, then
+  the slot is refilled with client k + S (`gen_block`, the next arrival).
+- In ALIGNAGG the ring uses the same placement as Step 1 with K replaced by S, so a
+  block's slot copies, and its part of `w`, are all in its unit's vault. Each slot (thread)
+  owns the same blocks for every client, so no barrier is needed between clients.
+- The refill writes are **inside** the measured region. They stand for the NIC writing the
+  arriving data, which batch aggregation does before the ROI. So fold timings include one
+  write per word that dense timings do not; report them that way.
+- Same per-element addition order as dense, so the result equals dense **bit for bit**.
+
+### Design: sparse top-k (Section II.D)
+
+- Client k sends m = density·d `(index, value)` pairs (8 bytes each) with distinct indices,
+  spread over the whole model: index of pair q = `(offset_k + q·step) mod d`, with `step`
+  coprime to d.
+- **Client-major:** each client's pairs are contiguous in arrival order. Threads split each
+  client's list; the barrier at the end of each `omp for` stops two clients from updating
+  the same index at once. Reads of the pair lists and the scattered `w` updates go to every
+  vault.
+- **ALIGNAGG:** the receive path (before the ROI) buckets pairs by owner. There are
+  NU = max(T, 32) buckets. Index i (block b = i/64) goes to bucket
+  `(b % 32) + 32·((b / 32) % (NU / 32))`, which is exactly the slot that owns block b in the
+  dense kernel. Bucket u is stored in an **arena** in vault `u % 32`: its logical pair q is
+  at byte `((vstart[u] + q/32)·32 + u % 32)·256 + (q % 32)·8`. Each slot then scatter-adds
+  only its own buckets into its own part of `w`: no remote operands and no barriers.
+- Clients are applied in order for every index, so both layouts agree bit for bit.
+
+### Files
+
+| Action | File |
+|---|---|
+| Edit (4 places) | `workloads/fedavg/fedavg.c` |
+| Edit (2 places) | `workloads/fedavg/Makefile` |
+| Edit (3 places) | `simulator/tests/alignagg/smoke_step3.sh` (run the variants in ZSim) |
+| Add | `workloads/fedavg/test_step4.c` |
+
+### Edits to `workloads/fedavg/fedavg.c`
+
+**Edit 1: usage comment** (top of file). Find:
+
+```c
+ * usage: ./fedavg THREADS LAYOUT D K [AFFINITY]
+ *   LAYOUT   0 = client-major (baseline), 1 = ALIGNAGG (index-aligned)
+ *   AFFINITY 0 = unit chosen by OpenMP thread id (default, use natively)
+ *            1 = unit chosen by the core the thread runs on (use under ZSim)
+```
+
+Replace with:
+
+```c
+ * usage: ./fedavg THREADS LAYOUT D K [AFFINITY] [VARIANT] [PARAM]
+ *   LAYOUT   0 = client-major (baseline), 1 = ALIGNAGG (index-aligned)
+ *   AFFINITY 0 = unit chosen by OpenMP thread id (default, use natively)
+ *            1 = unit chosen by the core the thread runs on (use under ZSim)
+ *   VARIANT  0 = dense (default), 1 = fold-on-arrival, 2 = sparse top-k
+ *   PARAM    fold: number of client slots S (default 2)
+ *            sparse: density in percent, e.g. 1 or 10 (default 1)
+```
+
+**Edit 2: variant names.** Find:
+
+```c
+enum { AFFINITY_THREAD_ID = 0, AFFINITY_CORE_ID = 1 };
+```
+
+Add right after it:
+
+```c
+enum { VARIANT_DENSE = 0, VARIANT_FOLD = 1, VARIANT_SPARSE = 2 };
+```
+
+**Edit 3: the extension code.** Find the line
+
+```c
+#ifndef FEDAVG_NO_MAIN
+```
+
+(just after the closing `}` of `affinity_ok`) and insert this whole block **above** it:
+
+```c
+/* ======================================================================
+ * Step 4: extensions (fold-on-arrival, sparse top-k)
+ * ====================================================================== */
+
+/* Blocks (or sparse buckets) owned by ALIGNAGG slot s, as in fedavg_aggregate_ex:
+ * units p = p0, p0+pstep, ... < P; rows r = r0, r0+rstep, ... */
+typedef struct { size_t p0, pstep, r0, rstep; } slot_range;
+static inline slot_range slot_blocks(int s, int T) {
+    slot_range sr;
+    sr.p0    = (size_t)(s % P);
+    sr.pstep = (T < P) ? (size_t)T : P;
+    sr.r0    = (T > P) ? (size_t)(s / P) : 0;
+    sr.rstep = (T > P) ? (size_t)(T / P) : 1;
+    return sr;
+}
+
+/* Slot of OpenMP thread t inside an ALIGNAGG parallel region (records it). */
+static inline int alignagg_slot(int t, int T, int affinity, int *slot_begin) {
+    int s = (affinity == AFFINITY_CORE_ID) ? FEDAVG_GET_CORE(t) : t;
+    if (slot_begin) slot_begin[t] = s;
+    return (s < 0 || s >= T) ? t : s;    /* invalid core: reported after the ROI */
+}
+static inline void alignagg_slot_end(int t, int affinity, int *core_end) {
+    if (core_end) core_end[t] = (affinity == AFFINITY_CORE_ID) ? FEDAVG_GET_CORE(t) : t;
+}
+
+/* Client k's block b, written block-wise: same values as gen(k, b*BLOCK_W + j)
+ * with one modulo per block. Models the NIC writing an arriving segment. */
+static inline void gen_block(float *dst, size_t k, size_t b) {
+    size_t base = (k * 31 + b * BLOCK_W * 7) % 1000;
+    for (size_t j = 0; j < BLOCK_W; j++) {
+        size_t v = base + 7 * j;              /* < 1000 + 441, so one subtraction */
+        if (v >= 1000) v -= 1000;
+        dst[j] = (float)v * 1e-3f;
+    }
+}
+
+/* ---------------- Fold-on-arrival (Section II.C) ----------------
+ * Only S client slots exist (a ring); client k arrives in slot k % S. For each
+ * client in order, every block is folded into the accumulator w (w += alpha_k * u_k),
+ * then the slot is refilled with client k + S (the next arrival). w must be zero.
+ * Before the ROI the ring holds clients 0..S-1 (fedavg_place with K = S).
+ * The refill writes are inside the measured region: they stand for the NIC's
+ * writes of arriving data, which batch aggregation does before the ROI. */
+static inline void fold_block(float *restrict w, float *restrict ring, float a,
+                              size_t b, size_t k, size_t K, size_t S, size_t dp, int layout) {
+    float *src = ring + block_off(b, k % S, S, dp, layout);
+    float *dst = w + b * BLOCK_W;
+    for (size_t j = 0; j < BLOCK_W; j++) dst[j] += a * src[j];
+    if (k + S < K) gen_block(src, k + S, b);
+}
+
+static inline void fedavg_fold_ex(float *w, float *ring, const float *alpha,
+                                  size_t K, size_t S, size_t nblk, size_t dp, int T, int layout,
+                                  int affinity, int *slot_begin, int *core_end) {
+    size_t rows = nblk / P;
+    if (layout == LAYOUT_CLIENT_MAJOR) {
+        /* Same static split for every client, so a thread always owns the same
+         * blocks and no barrier is needed between clients. */
+        #pragma omp parallel num_threads(T)
+        for (size_t k = 0; k < K; k++) {
+            #pragma omp for schedule(static) nowait
+            for (size_t b = 0; b < nblk; b++) {
+                FEDAVG_ON_BLOCK(omp_get_thread_num(), b);
+                fold_block(w, ring, alpha[k], b, k, K, S, dp, layout);
+            }
+        }
+    } else {
+        #pragma omp parallel num_threads(T)
+        {
+            int t = omp_get_thread_num();
+            int s = alignagg_slot(t, T, affinity, slot_begin);
+            slot_range sr = slot_blocks(s, T);
+            for (size_t k = 0; k < K; k++)
+                for (size_t p = sr.p0; p < P; p += sr.pstep)
+                    for (size_t r = sr.r0; r < rows; r += sr.rstep) {
+                        size_t b = r * P + p;
+                        FEDAVG_ON_BLOCK(s, b);
+                        fold_block(w, ring, alpha[k], b, k, K, S, dp, layout);
+                    }
+            alignagg_slot_end(t, affinity, core_end);
+        }
+    }
+}
+
+/* ---------------- Sparse top-k (Section II.D) ----------------
+ * Client k sends m (index, value) pairs with distinct indices.
+ * Client-major: all pairs of client k contiguous, in arrival order.
+ * ALIGNAGG: the receive path buckets pairs by owner. Bucket u belongs to slot u:
+ * NU = max(T, P) buckets; the pair with index i (block b = i / BLOCK_W) goes to
+ * bucket (b % P) + P * ((b / P) % (NU / P)), i.e. the slot that owns block b in
+ * the dense kernel. Bucket u is stored in vault u % P ("arena", below). */
+typedef struct { uint32_t idx; float val; } pair_t;
+#define PAIRS_PER_BLOCK (BLOCK_BYTES / sizeof(pair_t))   /* 32 */
+
+static inline size_t gcd_size(size_t a, size_t b) { while (b) { size_t t = a % b; a = b; b = t; } return a; }
+
+/* Index of pair q of client k: (offset_k + q * step) mod d, step coprime with d,
+ * so the m indices are distinct and spread over the whole model. */
+typedef struct { size_t d, m, step; } sparse_gen;
+static inline sparse_gen make_sparse_gen(size_t d, double density_pct) {
+    sparse_gen g;
+    g.d = d;
+    g.m = (size_t)(density_pct / 100.0 * (double)d + 0.5);
+    if (g.m < 1) g.m = 1;
+    if (g.m > d) g.m = d;
+    g.step = (d / g.m) | 1;
+    while (gcd_size(g.step, d) != 1) g.step += 2;
+    if (d == 1) g.step = 1;
+    return g;
+}
+static inline size_t sparse_index(const sparse_gen *g, size_t k, size_t q) {
+    return ((k * 7919) % g->d + q * (g->step % g->d)) % g->d;
+}
+
+/* Bucket of index i for T threads. */
+static inline size_t bucket_of(size_t i, int T) {
+    size_t b = i / BLOCK_W, nu = (T > P) ? (size_t)T : P;
+    return (b % P) + P * ((b / P) % (nu / P));
+}
+
+/* Client-major pairs: client k's pair q at cm[k * m + q]. */
+static inline void sparse_place_cm(pair_t *cm, const sparse_gen *g, size_t K) {
+    #pragma omp parallel for schedule(static)
+    for (size_t k = 0; k < K; k++)
+        for (size_t q = 0; q < g->m; q++) {
+            size_t i = sparse_index(g, k, q);
+            cm[k * g->m + q].idx = (uint32_t)i;
+            cm[k * g->m + q].val = gen(k, i);
+        }
+}
+
+/* ALIGNAGG arena: bucket u's logical pair q is in vault-local block
+ * vstart[u] + q / 32 of vault u % P, at byte ((vstart[u] + q/32) * P + u % P) * 256. */
+typedef struct {
+    size_t nu, K;
+    size_t *cnt;      /* cnt[u * K + k]: pairs of client k in bucket u        */
+    size_t *start;    /* start[u * K + k]: first logical pair of (u, k)       */
+    size_t *vstart;   /* vstart[u]: first vault-local block of bucket u       */
+    size_t blocks_per_vault;   /* arena rows                                 */
+    pair_t *arena;
+} sparse_buckets;
+
+static inline pair_t *bucket_pair(const sparse_buckets *sb, size_t u, size_t q) {
+    size_t blk = sb->vstart[u] + q / PAIRS_PER_BLOCK;
+    char *base = (char *)sb->arena + (blk * P + u % P) * BLOCK_BYTES;
+    return (pair_t *)base + q % PAIRS_PER_BLOCK;
+}
+
+/* Receive path (not measured): bucket every client's pairs by owner. */
+static inline void sparse_place_alignagg(sparse_buckets *sb, const sparse_gen *g, size_t K, int T) {
+    size_t nu = (T > P) ? (size_t)T : P;
+    sb->nu = nu; sb->K = K;
+    sb->cnt = calloc(nu * K, sizeof(size_t));
+    sb->start = calloc(nu * K, sizeof(size_t));
+    sb->vstart = calloc(nu, sizeof(size_t));
+    for (size_t k = 0; k < K; k++)                       /* pass 1: count */
+        for (size_t q = 0; q < g->m; q++)
+            sb->cnt[bucket_of(sparse_index(g, k, q), T) * K + k]++;
+    size_t *vfill = calloc(P, sizeof(size_t));           /* blocks used per vault */
+    for (size_t u = 0; u < nu; u++) {
+        size_t tot = 0;
+        for (size_t k = 0; k < K; k++) { sb->start[u * K + k] = tot; tot += sb->cnt[u * K + k]; }
+        sb->vstart[u] = vfill[u % P];
+        vfill[u % P] += (tot + PAIRS_PER_BLOCK - 1) / PAIRS_PER_BLOCK;
+    }
+    sb->blocks_per_vault = 1;
+    for (size_t p = 0; p < P; p++) if (vfill[p] > sb->blocks_per_vault) sb->blocks_per_vault = vfill[p];
+    free(vfill);
+    sb->arena = xalloc(sb->blocks_per_vault * P * BLOCK_BYTES);
+    size_t *fill = calloc(nu * K, sizeof(size_t));       /* pass 2: fill */
+    for (size_t k = 0; k < K; k++)
+        for (size_t q = 0; q < g->m; q++) {
+            size_t i = sparse_index(g, k, q), u = bucket_of(i, T);
+            pair_t *pr = bucket_pair(sb, u, sb->start[u * K + k] + fill[u * K + k]++);
+            pr->idx = (uint32_t)i;
+            pr->val = gen(k, i);
+        }
+    free(fill);
+}
+
+static inline void sparse_free(sparse_buckets *sb) {
+    free(sb->cnt); free(sb->start); free(sb->vstart); free(sb->arena);
+}
+
+/* Test hook: called once per applied pair with (slot, index). */
+#ifndef FEDAVG_ON_PAIR
+#define FEDAVG_ON_PAIR(s, i) ((void)0)
+#endif
+
+/* The measured sparse kernel: w[idx] += alpha_k * val for every pair, clients in
+ * order for every index (so both layouts give bit-identical results). */
+static inline void fedavg_sparse_ex(float *w, const pair_t *cm, const sparse_buckets *sb,
+                                    const float *alpha, size_t K, size_t m, int T, int layout,
+                                    int affinity, int *slot_begin, int *core_end) {
+    if (layout == LAYOUT_CLIENT_MAJOR) {
+        /* Natural layout: split each client's list; the barrier at the end of each
+         * omp for keeps two clients from updating the same index concurrently. */
+        #pragma omp parallel num_threads(T)
+        for (size_t k = 0; k < K; k++) {
+            #pragma omp for schedule(static)
+            for (size_t q = 0; q < m; q++) {
+                const pair_t *pr = &cm[k * m + q];
+                FEDAVG_ON_PAIR(omp_get_thread_num(), pr->idx);
+                w[pr->idx] += alpha[k] * pr->val;
+            }
+        }
+    } else {
+        /* Each slot scatter-adds its own buckets into its own part of w: no barrier. */
+        #pragma omp parallel num_threads(T)
+        {
+            int t = omp_get_thread_num();
+            int s = alignagg_slot(t, T, affinity, slot_begin);
+            size_t nu = sb->nu, step = (T < P) ? (size_t)T : nu;
+            for (size_t u = (size_t)s; u < nu; u += step)
+                for (size_t k = 0; k < K; k++) {
+                    size_t q0 = sb->start[u * K + k], n = sb->cnt[u * K + k];
+                    const float a = alpha[k];
+                    for (size_t q = q0; q < q0 + n; q++) {
+                        const pair_t *pr = bucket_pair(sb, u, q);
+                        FEDAVG_ON_PAIR(s, pr->idx);
+                        w[pr->idx] += a * pr->val;
+                    }
+                }
+            alignagg_slot_end(t, affinity, core_end);
+        }
+    }
+}
+
+```
+
+**Edit 4: new `main`.** Replace everything from `#ifndef FEDAVG_NO_MAIN` to the end of the
+file (the old `main` and its final `#endif`) with:
+
+```c
+#ifndef FEDAVG_NO_MAIN
+int main(int argc, char **argv) {
+    if (argc < 5) {
+        fprintf(stderr, "usage: %s THREADS LAYOUT(0=client-major,1=alignagg) D K "
+                        "[AFFINITY(0=thread id,1=core id)] "
+                        "[VARIANT(0=dense,1=fold,2=sparse)] [PARAM]\n"
+                        "  PARAM: fold = client slots S (default 2); "
+                        "sparse = density in percent (default 1)\n", argv[0]);
+        return 1;
+    }
+    int    T        = atoi(argv[1]);
+    int    layout   = atoi(argv[2]);
+    size_t d        = strtoull(argv[3], NULL, 10);
+    size_t K        = strtoull(argv[4], NULL, 10);
+    int    affinity = (argc > 5) ? atoi(argv[5]) : AFFINITY_THREAD_ID;
+    int    variant  = (argc > 6) ? atoi(argv[6]) : VARIANT_DENSE;
+    double param    = (argc > 7) ? atof(argv[7]) : (variant == VARIANT_FOLD ? 2 : 1);
+
+    if (T < 1 || (T > P && T % P != 0)) {
+        fprintf(stderr, "THREADS must be 1..%d or a multiple of %d\n", P, P);
+        return 1;
+    }
+    if (variant < VARIANT_DENSE || variant > VARIANT_SPARSE) {
+        fprintf(stderr, "VARIANT must be 0, 1 or 2\n");
+        return 1;
+    }
+
+    size_t nblk = padded_blocks(d);
+    size_t dp   = nblk * BLOCK_W;
+    omp_set_num_threads(T);
+    static const char *vname[] = {"dense", "fold", "sparse"};
+    printf("fedavg: layout=%s variant=%s T=%d d=%zu (padded %zu) K=%zu affinity=%s\n",
+           layout == LAYOUT_ALIGNAGG ? "alignagg" : "client-major", vname[variant],
+           T, d, dp, K, affinity == AFFINITY_CORE_ID ? "core-id" : "thread-id");
+
+    float *alpha = malloc(K * sizeof(float));
+    make_alpha(alpha, K);
+    float *w = xalloc(dp * sizeof(float));
+    int *slot_begin = calloc((size_t)T, sizeof(int));
+    int *core_end   = calloc((size_t)T, sizeof(int));
+    float *U = NULL;
+    pair_t *cm = NULL;
+    sparse_buckets sb;
+    memset(&sb, 0, sizeof sb);
+    sparse_gen g;
+    memset(&g, 0, sizeof g);
+    size_t S = 0, footprint = dp * sizeof(float);       /* accumulator / result */
+
+    /* Receive path (not measured). */
+    if (variant == VARIANT_DENSE) {
+        U = xalloc(K * dp * sizeof(float));
+        fedavg_place(U, K, nblk, dp, layout);
+        footprint += K * dp * sizeof(float);
+    } else if (variant == VARIANT_FOLD) {
+        S = (size_t)param;
+        if (S < 1) S = 1;
+        if (S > K) S = K;
+        U = xalloc(S * dp * sizeof(float));
+        fedavg_place(U, S, nblk, dp, layout);            /* clients 0..S-1 */
+        footprint += S * dp * sizeof(float);
+        printf("fold: S=%zu client slots\n", S);
+    } else {
+        g = make_sparse_gen(d, param);
+        if (layout == LAYOUT_CLIENT_MAJOR) {
+            cm = xalloc(K * g.m * sizeof(pair_t));
+            sparse_place_cm(cm, &g, K);
+            footprint += K * g.m * sizeof(pair_t);
+        } else {
+            sparse_place_alignagg(&sb, &g, K, T);
+            footprint += sb.blocks_per_vault * P * BLOCK_BYTES;
+        }
+        printf("sparse: density=%.3f%% m=%zu pairs per client\n", param, g.m);
+    }
+    printf("footprint: %zu bytes (%.1f MB)\n", footprint, footprint / 1e6);
+
+    double t0 = omp_get_wtime();
+    zsim_roi_begin();
+    if (variant == VARIANT_DENSE)
+        fedavg_aggregate_ex(w, U, alpha, K, nblk, dp, T, layout, affinity, slot_begin, core_end);
+    else if (variant == VARIANT_FOLD)
+        fedavg_fold_ex(w, U, alpha, K, S, nblk, dp, T, layout, affinity, slot_begin, core_end);
+    else
+        fedavg_sparse_ex(w, cm, &sb, alpha, K, g.m, T, layout, affinity, slot_begin, core_end);
+    zsim_roi_end();
+    double t1 = omp_get_wtime();
+
+    /* Affinity report (not measured). Only ALIGNAGG depends on it. */
+    if (layout == LAYOUT_ALIGNAGG) {
+        int migrated = 0;
+        int ok = affinity_ok(slot_begin, core_end, T, &migrated);
+        printf("slot map (thread:slot):");
+        for (int t = 0; t < T; t++) printf(" %d:%d", t, slot_begin[t]);
+        printf("\naffinity: %s (migrated=%d)\n", ok ? "OK" : "BROKEN", migrated);
+    }
+
+    /* Checksum (not measured): must be identical for both layouts. */
+    double sum = 0;
+    for (size_t i = 0; i < d; i++) sum += w[i];
+    printf("checksum=%.6f time=%.3f ms\n", sum, (t1 - t0) * 1e3);
+
+    free(U); free(cm); sparse_free(&sb);
+    free(w); free(alpha); free(slot_begin); free(core_end);
+    return 0;
+}
+#endif
+```
+
+The dense path of the new `main` does exactly what the old one did. New: `VARIANT`/`PARAM`
+arguments, a `footprint:` line (bytes of update data plus accumulator), and the fold and
+sparse paths.
+
+### Edits to `workloads/fedavg/Makefile`
+
+**Edit 1.** Find:
+
+```make
+TESTS   := test_step1 test_step2
+```
+
+Replace with:
+
+```make
+TESTS   := test_step1 test_step2 test_step4
+```
+
+**Edit 2.** Find the last three lines of the `test:` recipe:
+
+```make
+	@./fedavg 4 1 1000000 8 0 | grep -q "affinity: OK" \
+	  && echo "END-TO-END: thread-id affinity OK" \
+	  || { echo "END-TO-END: thread-id affinity BROKEN"; exit 1; }
+```
+
+Add right after them (every line starts with a **tab**):
+
+```make
+	@D=$$(./fedavg 4 0 1000000 8 0 0 | grep -o 'checksum=[0-9.]*'); \
+	 for L in 0 1; do F=$$(./fedavg 4 $$L 1000000 8 0 1 2 | grep -o 'checksum=[0-9.]*'); \
+	   [ "$$F" = "$$D" ] || { echo "END-TO-END: fold layout $$L $$F differs from dense $$D"; exit 1; }; done; \
+	 echo "END-TO-END: fold checksums equal dense"
+	@for E in 1 10; do \
+	   A=$$(./fedavg 4 0 1000000 8 0 2 $$E | grep -o 'checksum=[0-9.]*'); \
+	   B=$$(./fedavg 4 1 1000000 8 0 2 $$E | grep -o 'checksum=[0-9.]*'); \
+	   [ -n "$$A" ] && [ "$$A" = "$$B" ] || { echo "END-TO-END: sparse $$E% layouts differ ($$A / $$B)"; exit 1; }; done; \
+	 echo "END-TO-END: sparse checksums match (1% and 10%)"
+```
+
+### Edits to `simulator/tests/alignagg/smoke_step3.sh`
+
+**Edit 1.** Find:
+
+```bash
+# override sizes with: T=32 D=1000000 K=8 bash tests/alignagg/smoke_step3.sh
+```
+
+Add right after it:
+
+```bash
+# Step 4 variants:  V=1 PARAM=2 (fold-on-arrival, 2 slots) or V=2 PARAM=1 (sparse, 1%)
+```
+
+**Edit 2.** Find:
+
+```bash
+OUT="zsim_stats/alignagg_smoke"
+CFG="config_files/alignagg_smoke"
+T="${T:-32}"; D="${D:-1000000}"; K="${K:-8}"
+```
+
+Replace with:
+
+```bash
+T="${T:-32}"; D="${D:-1000000}"; K="${K:-8}"
+V="${V:-0}"; PARAM="${PARAM:-}"
+EXTRA=""; SUFFIX=""
+if [ "$V" != 0 ] || [ -n "$PARAM" ]; then EXTRA=" $V $PARAM"; SUFFIX="_v${V}_p${PARAM:-default}"; fi
+OUT="zsim_stats/alignagg_smoke$SUFFIX"
+CFG="config_files/alignagg_smoke$SUFFIX"
+```
+
+**Edit 3.** In `run()`, find these two lines (not next to each other):
+
+```bash
+        -e "s|COMMAND_STRING|\"$BIN $T $2 $D $K $3\";|g" \
+```
+
+```bash
+    echo "== $name: fedavg $T $2 $D $K $3   (log: $SIM/$OUT/$name.log)"
+```
+
+Add `$EXTRA` after `$3` in both, so they become:
+
+```bash
+        -e "s|COMMAND_STRING|\"$BIN $T $2 $D $K $3$EXTRA\";|g" \
+```
+
+```bash
+    echo "== $name: fedavg $T $2 $D $K $3$EXTRA   (log: $SIM/$OUT/$name.log)"
+```
+
+Without `V`/`PARAM` the script behaves exactly as in Step 3 (same folders, same commands).
+Each variant writes to its own folder, e.g. `zsim_stats/alignagg_smoke_v2_p1/`.
+
+### `workloads/fedavg/test_step4.c` (new file)
+
+```c
+/*
+ * test_step4.c: unit tests for Step 4 (fold-on-arrival and sparse top-k).
+ * Build and run: make test
+ */
+#include <math.h>
+
+#define MAX_T 128
+static int g_core[MAX_T];
+static int fake_core(int t) { return g_core[t]; }
+#define FEDAVG_GET_CORE(t) fake_core(t)
+
+/* Per block / per index: which slot touched it, and how often. */
+static int *g_owner;
+static int *g_count;
+static int g_owner_bad;      /* a block/index touched by two different slots */
+#define FEDAVG_ON_BLOCK(s, b) do {                                   \
+        if (g_count[(b)] > 0 && g_owner[(b)] != (s)) g_owner_bad = 1; \
+        g_owner[(b)] = (s);                                          \
+        _Pragma("omp atomic") g_count[(b)]++;                        \
+    } while (0)
+#define FEDAVG_ON_PAIR(s, i) FEDAVG_ON_BLOCK((s), (i))
+
+#define FEDAVG_NO_MAIN
+#include "fedavg.c"
+
+static int g_fail = 0, g_pass = 0;
+#define CHECK(cond, ...) do {                                        \
+        if (cond) { g_pass++; }                                      \
+        else { g_fail++; printf("  FAIL %s:%d: ", __FILE__, __LINE__); \
+               printf(__VA_ARGS__); printf("\n"); }                  \
+    } while (0)
+
+static unsigned g_seed = 4242;
+static unsigned rnd(void) { g_seed = g_seed * 1103515245u + 12345u; return g_seed >> 8; }
+static void set_cores(int T, int shuffle) {
+    for (int t = 0; t < T; t++) g_core[t] = t;
+    if (shuffle)
+        for (int t = T - 1; t > 0; t--) {
+            int j = (int)(rnd() % (unsigned)(t + 1));
+            int x = g_core[t]; g_core[t] = g_core[j]; g_core[j] = x;
+        }
+}
+static void hooks_reset(size_t n) {
+    free(g_owner); free(g_count);
+    g_owner = calloc(n, sizeof(int));
+    g_count = calloc(n, sizeof(int));
+    g_owner_bad = 0;
+}
+/* Slot that owns block b in the dense kernel (T threads). */
+static int owner_of_block(size_t b, int T) {
+    if (T >= P) return (int)((b % P) + P * ((b / P) % (size_t)(T / P)));
+    return (int)((b % P) % (size_t)T);
+}
+
+/* T1: block-wise generator equals the per-element one. */
+static void test_gen_block(void) {
+    printf("T1 gen_block matches gen\n");
+    size_t bad = 0;
+    float buf[BLOCK_W];
+    for (size_t k = 0; k < 300; k += 7)
+        for (size_t b = 0; b < 200000; b += 997) {
+            gen_block(buf, k, b);
+            for (size_t j = 0; j < BLOCK_W; j++)
+                if (buf[j] != gen(k, b * BLOCK_W + j)) bad++;
+        }
+    CHECK(bad == 0, "%zu values differ", bad);
+}
+
+/* T2: fold-on-arrival gives exactly the dense result, folds every block once per
+ * client, on the owning slot, and keeps ring slots in their unit's vault. */
+static void check_fold(size_t d, size_t K, size_t S, int T, int layout, int shuffle) {
+    size_t nblk = padded_blocks(d), dp = nblk * BLOCK_W;
+    float *alpha = malloc(K * sizeof(float));
+    make_alpha(alpha, K);
+    float *U = xalloc(K * dp * sizeof(float));
+    float *w_dense = xalloc(dp * sizeof(float));
+    hooks_reset(nblk);
+    fedavg_place(U, K, nblk, dp, LAYOUT_CLIENT_MAJOR);
+    fedavg_aggregate(w_dense, U, alpha, K, nblk, dp, T, LAYOUT_CLIENT_MAJOR);
+    free(U);
+
+    float *ring = xalloc(S * dp * sizeof(float));
+    float *w = xalloc(dp * sizeof(float));
+    int slot_begin[MAX_T], core_end[MAX_T];
+    fedavg_place(ring, S, nblk, dp, layout);
+    hooks_reset(nblk);
+    set_cores(T, shuffle);
+    fedavg_fold_ex(w, ring, alpha, K, S, nblk, dp, T, layout,
+                   shuffle ? AFFINITY_CORE_ID : AFFINITY_THREAD_ID, slot_begin, core_end);
+
+    size_t wrong_count = 0, wrong_owner = 0;
+    for (size_t b = 0; b < nblk; b++) {
+        if ((size_t)g_count[b] != K) wrong_count++;
+        if (layout == LAYOUT_ALIGNAGG && g_owner[b] != owner_of_block(b, T)) wrong_owner++;
+    }
+    CHECK(wrong_count == 0, "fold layout=%d d=%zu K=%zu S=%zu T=%d: %zu blocks not folded K times",
+          layout, d, K, S, T, wrong_count);
+    if (layout == LAYOUT_ALIGNAGG) {
+        CHECK(wrong_owner == 0 && !g_owner_bad, "fold d=%zu K=%zu S=%zu T=%d: %zu blocks on the wrong slot",
+              d, K, S, T, wrong_owner);
+        CHECK(affinity_ok(slot_begin, core_end, T, NULL), "fold T=%d: affinity reported BROKEN", T);
+    }
+    CHECK(memcmp(w, w_dense, d * sizeof(float)) == 0,
+          "fold layout=%d d=%zu K=%zu S=%zu T=%d: differs from dense", layout, d, K, S, T);
+    free(ring); free(w); free(w_dense); free(alpha);
+}
+
+static void test_fold(void) {
+    printf("T2 fold-on-arrival equals dense aggregation\n");
+    int Ts[] = {1, 3, 32, 64};
+    size_t Ks[] = {1, 5, 8};
+    for (int ti = 0; ti < 4; ti++)
+        for (int ki = 0; ki < 3; ki++) {
+            size_t K = Ks[ki];
+            size_t Ss[] = {1, 2, 3, K};
+            for (int si = 0; si < 4; si++) {
+                size_t S = Ss[si] > K ? K : Ss[si];
+                for (int layout = 0; layout < 2; layout++)
+                    check_fold(30001, K, S, Ts[ti], layout, 0);
+                check_fold(30001, K, S, Ts[ti], LAYOUT_ALIGNAGG, 1);   /* shuffled cores */
+            }
+        }
+    /* ring slots of ALIGNAGG stay in their unit's vault */
+    size_t bad = 0;
+    for (size_t S = 1; S <= 4; S++)
+        for (size_t b = 0; b < 4 * P; b++)
+            for (size_t k = 0; k < 12; k++)
+                if (vault_of(block_off(b, k % S, S, 4 * P * BLOCK_W, LAYOUT_ALIGNAGG) * sizeof(float)) != b % P)
+                    bad++;
+    CHECK(bad == 0, "%zu ring blocks outside their unit's vault", bad);
+}
+
+/* T3: fold footprint is (S + 1) * d instead of (K + 1) * d. */
+static void test_fold_footprint(void) {
+    printf("T3 fold footprint\n");
+    size_t d = 11689512, dp = padded_blocks(d) * BLOCK_W, K = 128, S = 2;
+    double dense = (double)(K + 1) * dp * 4, fold = (double)(S + 1) * dp * 4;
+    CHECK(fabs(dense / fold - 43.0) < 1e-9, "ResNet-18, K=128, S=2: ratio %.3f, expected 43", dense / fold);
+}
+
+/* T4: sparse indices are distinct, in range, m per client, and spread out. */
+static void test_sparse_indices(void) {
+    printf("T4 sparse index generation\n");
+    size_t ds[] = {1, 64, 1000, 30001, 1000000};
+    double dens[] = {1, 10, 100};
+    for (int di = 0; di < 5; di++)
+        for (int ei = 0; ei < 3; ei++) {
+            sparse_gen g = make_sparse_gen(ds[di], dens[ei]);
+            size_t expect = (size_t)(dens[ei] / 100.0 * ds[di] + 0.5);
+            if (expect < 1) expect = 1;
+            CHECK(g.m == expect, "d=%zu %.0f%%: m=%zu expected %zu", ds[di], dens[ei], g.m, expect);
+            for (size_t k = 0; k < 3; k++) {
+                char *seen = calloc(ds[di], 1);
+                size_t dup = 0, oob = 0;
+                int vaults[P] = {0};
+                for (size_t q = 0; q < g.m; q++) {
+                    size_t i = sparse_index(&g, k, q);
+                    if (i >= ds[di]) { oob++; continue; }
+                    if (seen[i]++) dup++;
+                    vaults[(i / BLOCK_W) % P] = 1;
+                }
+                int nv = 0;
+                for (int p = 0; p < P; p++) nv += vaults[p];
+                size_t want_v = ds[di] / BLOCK_W >= P && g.m >= 4 * P ? P : 1;
+                CHECK(dup == 0 && oob == 0 && (size_t)nv >= want_v,
+                      "d=%zu %.0f%% k=%zu: dup=%zu oob=%zu vaults=%d", ds[di], dens[ei], k, dup, oob, nv);
+                free(seen);
+            }
+        }
+}
+
+/* T5: bucketing puts every pair exactly once in its owner's bucket, every bucket
+ * lives in its vault, and buckets never overlap. */
+static void test_buckets(void) {
+    printf("T5 sparse bucketing\n");
+    int Ts[] = {1, 4, 32, 64};
+    for (int ti = 0; ti < 4; ti++) {
+        int T = Ts[ti];
+        size_t d = 100003, K = 5;
+        sparse_gen g = make_sparse_gen(d, 10);
+        sparse_buckets sb;
+        sparse_place_alignagg(&sb, &g, K, T);
+        size_t total = 0, wrong_bucket = 0, wrong_vault = 0, overlap = 0, wrong_val = 0;
+        size_t arena_blocks = sb.blocks_per_vault * P;
+        char *used = calloc(arena_blocks * PAIRS_PER_BLOCK, 1);
+        char *seen = calloc(K * d, 1);
+        size_t missing = 0;
+        for (size_t u = 0; u < sb.nu; u++)
+            for (size_t k = 0; k < K; k++)
+                for (size_t q = sb.start[u * K + k]; q < sb.start[u * K + k] + sb.cnt[u * K + k]; q++) {
+                    pair_t *pr = bucket_pair(&sb, u, q);
+                    size_t byte = (size_t)((char *)pr - (char *)sb.arena);
+                    total++;
+                    if (vault_of(byte) != u % P) wrong_vault++;
+                    if (bucket_of(pr->idx, T) != u) wrong_bucket++;
+                    if (pr->val != gen(k, pr->idx)) wrong_val++;
+                    if (used[byte / sizeof(pair_t)]++) overlap++;
+                    seen[k * d + pr->idx] = 1;
+                }
+        for (size_t k = 0; k < K; k++)
+            for (size_t q = 0; q < g.m; q++)
+                if (!seen[k * d + sparse_index(&g, k, q)]) missing++;
+        CHECK(total == K * g.m && missing == 0, "T=%d: %zu pairs stored, %zu missing, expected %zu",
+              T, total, missing, K * g.m);
+        CHECK(wrong_bucket == 0 && wrong_vault == 0 && overlap == 0 && wrong_val == 0,
+              "T=%d: wrong bucket %zu, wrong vault %zu, overlap %zu, wrong value %zu",
+              T, wrong_bucket, wrong_vault, overlap, wrong_val);
+        /* every bucket is owned by the slot that owns its blocks in the dense kernel */
+        size_t bad_owner = 0;
+        for (size_t i = 0; i < d; i += 37)
+            if ((int)(T >= P ? bucket_of(i, T) : bucket_of(i, T) % (size_t)T)   /* slot of bucket */
+                != owner_of_block(i / BLOCK_W, T)) bad_owner++;
+        CHECK(bad_owner == 0, "T=%d: %zu indices whose bucket is not their block's owner", T, bad_owner);
+        /* padding is small: at most one partly filled block per bucket */
+        CHECK(arena_blocks * PAIRS_PER_BLOCK <= (K * g.m + sb.nu * PAIRS_PER_BLOCK) * 2 + P * PAIRS_PER_BLOCK,
+              "T=%d: arena of %zu pairs for %zu pairs", T, arena_blocks * PAIRS_PER_BLOCK, K * g.m);
+        free(used); free(seen); sparse_free(&sb);
+    }
+}
+
+/* T6: sparse aggregation: both layouts agree bit for bit with each other and with
+ * a double-precision reference; every pair applied once, by the owning slot. */
+static void check_sparse(size_t d, size_t K, double density, int T, int shuffle) {
+    sparse_gen g = make_sparse_gen(d, density);
+    float *alpha = malloc(K * sizeof(float));
+    make_alpha(alpha, K);
+    double *ref = calloc(d, sizeof(double));
+    for (size_t k = 0; k < K; k++)
+        for (size_t q = 0; q < g.m; q++) {
+            size_t i = sparse_index(&g, k, q);
+            ref[i] += (double)alpha[k] * gen(k, i);
+        }
+    size_t dp = padded_blocks(d) * BLOCK_W;
+    float *w[2];
+    int slot_begin[MAX_T], core_end[MAX_T];
+
+    pair_t *cm = xalloc(K * g.m * sizeof(pair_t));
+    sparse_place_cm(cm, &g, K);
+    w[0] = xalloc(dp * sizeof(float));
+    hooks_reset(d);
+    fedavg_sparse_ex(w[0], cm, NULL, alpha, K, g.m, T, LAYOUT_CLIENT_MAJOR, AFFINITY_THREAD_ID, NULL, NULL);
+    size_t cm_applied = 0;
+    for (size_t i = 0; i < d; i++) cm_applied += (size_t)g_count[i];
+    CHECK(cm_applied == K * g.m, "sparse client-major T=%d: %zu pairs applied, expected %zu",
+          T, cm_applied, K * g.m);
+    free(cm);
+
+    sparse_buckets sb;
+    sparse_place_alignagg(&sb, &g, K, T);
+    w[1] = xalloc(dp * sizeof(float));
+    hooks_reset(d);
+    set_cores(T, shuffle);
+    fedavg_sparse_ex(w[1], NULL, &sb, alpha, K, g.m, T, LAYOUT_ALIGNAGG,
+                     shuffle ? AFFINITY_CORE_ID : AFFINITY_THREAD_ID, slot_begin, core_end);
+    size_t applied = 0, wrong_owner = 0;
+    for (size_t i = 0; i < d; i++) {
+        applied += (size_t)g_count[i];
+        if (g_count[i] && g_owner[i] != owner_of_block(i / BLOCK_W, T)) wrong_owner++;
+    }
+    CHECK(applied == K * g.m, "sparse d=%zu K=%zu %.0f%% T=%d: %zu pairs applied, expected %zu",
+          d, K, density, T, applied, K * g.m);
+    CHECK(wrong_owner == 0 && !g_owner_bad, "sparse T=%d: %zu indices updated by the wrong slot", T, wrong_owner);
+    CHECK(affinity_ok(slot_begin, core_end, T, NULL), "sparse T=%d: affinity reported BROKEN", T);
+
+    double maxerr = 0;
+    for (size_t i = 0; i < d; i++) {
+        double e = fabs(ref[i] - w[1][i]);
+        if (!(e <= maxerr)) maxerr = e;
+    }
+    CHECK(maxerr < 1e-5, "sparse d=%zu K=%zu %.0f%% T=%d: max error %g", d, K, density, T, maxerr);
+    CHECK(memcmp(w[0], w[1], d * sizeof(float)) == 0,
+          "sparse d=%zu K=%zu %.0f%% T=%d: layouts differ", d, K, density, T);
+    free(w[0]); free(w[1]); free(alpha); free(ref); sparse_free(&sb);
+}
+
+static void test_sparse(void) {
+    printf("T6 sparse aggregation correctness and ownership\n");
+    int Ts[] = {1, 4, 31, 32, 64};
+    double dens[] = {1, 10, 100};
+    size_t Ks[] = {1, 4};
+    for (int ti = 0; ti < 5; ti++)
+        for (int ei = 0; ei < 3; ei++)
+            for (int ki = 0; ki < 2; ki++) {
+                check_sparse(100003, Ks[ki], dens[ei], Ts[ti], 0);
+                check_sparse(100003, Ks[ki], dens[ei], Ts[ti], 1);
+            }
+}
+
+int main(void) {
+    test_gen_block();
+    test_fold();
+    test_fold_footprint();
+    test_sparse_indices();
+    test_buckets();
+    test_sparse();
+    free(g_owner); free(g_count);
+    printf("\n%d checks passed, %d failed\n", g_pass, g_fail);
+    printf(g_fail ? "STEP 4 TESTS FAILED\n" : "STEP 4 TESTS PASSED\n");
+    return g_fail != 0;
+}
+```
+
+### Step 4 unit tests
+
+| Test | What it checks |
+|---|---|
+| T1 gen_block | the block-wise generator used for arrivals gives exactly `gen(k, i)` |
+| T2 fold | for T ∈ {1,3,32,64}, K ∈ {1,5,8}, S ∈ {1,2,3,K}, both layouts, plus ALIGNAGG with shuffled cores: result **bit-identical to dense**; every block folded exactly K times; ALIGNAGG blocks on the owning slot only; affinity OK; every ring slot of a block lies in its unit's vault |
+| T3 fold footprint | ResNet-18, K = 128, S = 2: (K+1)/(S+1) = 43× |
+| T4 sparse indices | for d ∈ {1, 64, 1000, 30001, 10⁶} and 1/10/100 %: m = density·d, all indices distinct and < d, spread over all 32 vaults |
+| T5 sparse buckets | for T ∈ {1,4,32,64}: every pair stored exactly once, with the right value, in its owner's bucket; every stored pair lies in its bucket's vault; no two pairs overlap; arena padding bounded |
+| T6 sparse aggregation | for T ∈ {1,4,31,32,64}, 1/10/100 %, K ∈ {1,4}, thread-id and shuffled cores: every pair applied exactly once; ALIGNAGG updates only by the owning slot; matches a double-precision reference (< 1e-5); both layouts bit-identical |
+| End-to-end | `./fedavg`: fold checksums (both layouts) equal dense; sparse 1 % and 10 % checksums equal between layouts |
+
+Checked against planted bugs: fold never refilling the ring (72 checks fail), refilling
+with the wrong client (72), sparse buckets ignoring the row split for T > 32 (13), arena
+pairs placed in the neighbouring vault (4), off-by-one in `gen_block` (73).
+
+### How to run Step 4 (inside the container)
+
+**4a. Unit tests:**
+
+```bash
+cd /DAMOV/workloads/fedavg && make clean && make test
+```
+
+Pass condition:
+
+```
+411 checks passed, 0 failed
+STEP 1 TESTS PASSED
+392 checks passed, 0 failed
+STEP 2 TESTS PASSED
+919 checks passed, 0 failed
+STEP 4 TESTS PASSED
+END-TO-END: checksums match
+END-TO-END: thread-id affinity OK
+END-TO-END: fold checksums equal dense
+END-TO-END: sparse checksums match (1% and 10%)
+```
+
+**4b. ZSim smoke tests of the variants** (same five checks as Step 3):
+
+```bash
+cd /DAMOV/simulator && V=1 PARAM=2 bash tests/alignagg/smoke_step3.sh
+```
+
+```bash
+cd /DAMOV/simulator && V=2 PARAM=1 bash tests/alignagg/smoke_step3.sh
+```
+
+Pass condition: `STEP 3 SMOKE TEST PASSED` for both. Expected: ALIGNAGG remote fraction
+near 0 (fold: accumulator and ring local; sparse: pairs and `w` updates local), client-major
+near 0.97.
+
+**4c. File ownership** (host shell):
+
+```bash
+sudo chown -R neardata_fedavg:"$(id -gn neardata_fedavg)" /home/neardata_fedavg/DAMOV
+```
+
+### Notes
+
+- **Fold has more memory traffic than dense:** per client it reads the slot and reads and
+  writes the accumulator (about 3 words per word of update, all local in ALIGNAGG), against
+  1 word for dense. Its benefit is memory footprint, as the paper claims ("lowers peak
+  memory use by M×"), not speed.
+- **Sparse with T > 32:** NU = T buckets, two per vault for 64 threads, so each of the two
+  cores in a vault owns half the rows, as in the dense kernel.
+- **Sparse 1 % with d = 1M is small** (10,000 pairs per client). If the ALIGNAGG remote
+  fraction is not small in 4b, rerun with a larger model, for example `D=4000000`: fixed
+  overheads (OpenMP runtime, per-bucket metadata) are not placed per vault.

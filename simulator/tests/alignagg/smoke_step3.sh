@@ -9,15 +9,19 @@
 #
 # usage (inside the container, from simulator/): bash tests/alignagg/smoke_step3.sh
 # override sizes with: T=32 D=1000000 K=8 bash tests/alignagg/smoke_step3.sh
+# Step 4 variants:  V=1 PARAM=2 (fold-on-arrival, 2 slots) or V=2 PARAM=1 (sparse, 1%)
 set -u
 
 SIM="$(cd "$(dirname "$0")/../.." && pwd)"
 REPO="$(cd "$SIM/.." && pwd)"
 ZSIM="${ZSIM:-$SIM/build/opt/zsim}"
 BIN="$REPO/workloads/fedavg/fedavg"
-OUT="zsim_stats/alignagg_smoke"
-CFG="config_files/alignagg_smoke"
 T="${T:-32}"; D="${D:-1000000}"; K="${K:-8}"
+V="${V:-0}"; PARAM="${PARAM:-}"
+EXTRA=""; SUFFIX=""
+if [ "$V" != 0 ] || [ -n "$PARAM" ]; then EXTRA=" $V $PARAM"; SUFFIX="_v${V}_p${PARAM:-default}"; fi
+OUT="zsim_stats/alignagg_smoke$SUFFIX"
+CFG="config_files/alignagg_smoke$SUFFIX"
 
 [ -x "$ZSIM" ] || { echo "ZSim not built: $ZSIM (run: sh scripts/compile.sh)"; exit 1; }
 [ -x "$BIN" ]  || { echo "fedavg not built: $BIN (run: make in workloads/fedavg)"; exit 1; }
@@ -30,9 +34,9 @@ run() {
     rm -f "$OUT/$name".*          # never read results left over from an earlier run
     sed -e "s|NUMBER_CORES|$T|g" \
         -e "s|STATS_PATH|$OUT/$name|g" \
-        -e "s|COMMAND_STRING|\"$BIN $T $2 $D $K $3\";|g" \
+        -e "s|COMMAND_STRING|\"$BIN $T $2 $D $K $3$EXTRA\";|g" \
         templates/template_pim_ooo.cfg > "$cfg"
-    echo "== $name: fedavg $T $2 $D $K $3   (log: $SIM/$OUT/$name.log)"
+    echo "== $name: fedavg $T $2 $D $K $3$EXTRA   (log: $SIM/$OUT/$name.log)"
     if ! "$ZSIM" "$cfg" > "$OUT/$name.log" 2>&1; then
         echo "   zsim exited with an error; see the log"
     fi

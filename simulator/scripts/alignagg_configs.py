@@ -100,9 +100,15 @@ def parse_args(argv):
                     help="do not enable the NDP remote-vault hop latency (sim.networkOverhead)")
     ap.add_argument("--root", default=SIM,
                     help="folder to write config_files/ and zsim_stats/ into (default: simulator/)")
-    ap.add_argument("--fedavg", default=os.path.join(REPO, "workloads", "fedavg", "fedavg"),
-                    help="path of the fedavg binary used in the commands")
+    ap.add_argument("--repo-path", default=REPO,
+                    help="path of the DAMOV repo where ZSim runs (use /DAMOV when generating "
+                         "on the host for the container; default: this repo)")
+    ap.add_argument("--fedavg", default=None,
+                    help="path of the fedavg binary used in the commands "
+                         "(default: <repo-path>/workloads/fedavg/fedavg)")
     a = ap.parse_args(argv)
+    if a.fedavg is None:
+        a.fedavg = a.repo_path.rstrip("/") + "/workloads/fedavg/fedavg"
     a.designs = csv_list(a.designs)
     a.cores = [int(c) for c in csv_list(a.cores)]
     a.models = csv_list(a.models)
@@ -170,6 +176,8 @@ def generate(args):
                             args.fedavg, cores, layout, d, K, affinity, vnum, param)
                         stats = os.path.join(stats_dir, name)
                         cfg = os.path.join(cfg_dir, name + ".cfg")
+                        rel_cfg = os.path.join("config_files", args.tag, design, str(cores),
+                                               name + ".cfg")
                         text = render(templates[design], design, cores, stats, command, args)
                         for dd in (cfg_dir, os.path.join(args.root, stats_dir)):
                             if not os.path.isdir(dd):
@@ -179,7 +187,7 @@ def generate(args):
                         rows.append({"design": design, "cores": cores, "model": model, "d": d,
                                      "K": K, "variant": variant, "layout": layout,
                                      "affinity": affinity, "pim": int(is_pim),
-                                     "footprint_bytes": fp, "cfg": cfg, "stats": stats,
+                                     "footprint_bytes": fp, "cfg": rel_cfg, "stats": stats,
                                      "command": command})
     if not os.path.isdir(base_cfg):
         os.makedirs(base_cfg)
@@ -206,8 +214,10 @@ def main(argv=None):
     print("largest footprint: %.2f GB" % (big / 1e9))
     for design, cores, name, fp in skipped:
         print("skipped (footprint %.2f GB > --max-gb): %s/%d/%s" % (fp / 1e9, design, cores, name))
-    if not os.path.exists(args.fedavg):
-        print("warning: %s does not exist yet (build it with make in workloads/fedavg)" % args.fedavg)
+    local_fedavg = os.path.join(REPO, "workloads", "fedavg", "fedavg")
+    if not os.path.exists(local_fedavg):
+        print("warning: %s does not exist yet (build it with make in workloads/fedavg)" % local_fedavg)
+    print("commands use: %s" % args.fedavg)
     return 0
 
 

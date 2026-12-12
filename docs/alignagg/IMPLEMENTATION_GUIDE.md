@@ -2767,6 +2767,10 @@ Changes applied to the templates:
   is the paper's "[t] ns per remote access" (`--no-network-overhead` turns it off).
 - `--host-mem ddr4`: host configs use `ramulator-configs/DDR4-config.cfg` (DDR4-2400) instead of
   HMC. **Default: HMC**, DAMOV's own choice (see "Decision needed" below).
+- Paths: the run list and manifest hold paths relative to `simulator/`, and the command uses
+  `<repo-path>/workloads/fedavg/fedavg`. **Python is not available in the container**, so the
+  generator and checker run on the host with `--repo-path /DAMOV` (the repo as the
+  container sees it); only `alignagg_run.sh` (bash) runs in the container.
 - `--max-gb N` skips configurations whose footprint exceeds N GB (ResNet-50 with K = 128 dense
   needs about 13 GB).
 
@@ -2787,9 +2791,9 @@ ALIGNAGG's locality needs at least one NDP core per unit.
 
 | File | Purpose |
 |---|---|
-| `simulator/scripts/alignagg_configs.py` | config generator (Python 2.7 and 3) |
-| `simulator/scripts/alignagg_run.sh` | runs a run list in ZSim, optionally in parallel, resumable |
-| `simulator/tests/alignagg/check_step5.py` | checks a finished run list (C1–C5) |
+| `simulator/scripts/alignagg_configs.py` | config generator (Python 2.7 and 3; runs on the host) |
+| `simulator/scripts/alignagg_run.sh` | runs a run list in ZSim, optionally in parallel, resumable (in the container) |
+| `simulator/tests/alignagg/check_step5.py` | checks a finished run list (C1–C5; runs on the host) |
 | `simulator/tests/alignagg/test_step5_configs.py` | unit tests for the generator and the checker |
 
 ### `simulator/scripts/alignagg_configs.py`
@@ -2897,9 +2901,15 @@ def parse_args(argv):
                     help="do not enable the NDP remote-vault hop latency (sim.networkOverhead)")
     ap.add_argument("--root", default=SIM,
                     help="folder to write config_files/ and zsim_stats/ into (default: simulator/)")
-    ap.add_argument("--fedavg", default=os.path.join(REPO, "workloads", "fedavg", "fedavg"),
-                    help="path of the fedavg binary used in the commands")
+    ap.add_argument("--repo-path", default=REPO,
+                    help="path of the DAMOV repo where ZSim runs (use /DAMOV when generating "
+                         "on the host for the container; default: this repo)")
+    ap.add_argument("--fedavg", default=None,
+                    help="path of the fedavg binary used in the commands "
+                         "(default: <repo-path>/workloads/fedavg/fedavg)")
     a = ap.parse_args(argv)
+    if a.fedavg is None:
+        a.fedavg = a.repo_path.rstrip("/") + "/workloads/fedavg/fedavg"
     a.designs = csv_list(a.designs)
     a.cores = [int(c) for c in csv_list(a.cores)]
     a.models = csv_list(a.models)
@@ -2967,6 +2977,8 @@ def generate(args):
                             args.fedavg, cores, layout, d, K, affinity, vnum, param)
                         stats = os.path.join(stats_dir, name)
                         cfg = os.path.join(cfg_dir, name + ".cfg")
+                        rel_cfg = os.path.join("config_files", args.tag, design, str(cores),
+                                               name + ".cfg")
                         text = render(templates[design], design, cores, stats, command, args)
                         for dd in (cfg_dir, os.path.join(args.root, stats_dir)):
                             if not os.path.isdir(dd):
@@ -2976,7 +2988,7 @@ def generate(args):
                         rows.append({"design": design, "cores": cores, "model": model, "d": d,
                                      "K": K, "variant": variant, "layout": layout,
                                      "affinity": affinity, "pim": int(is_pim),
-                                     "footprint_bytes": fp, "cfg": cfg, "stats": stats,
+                                     "footprint_bytes": fp, "cfg": rel_cfg, "stats": stats,
                                      "command": command})
     if not os.path.isdir(base_cfg):
         os.makedirs(base_cfg)
@@ -3003,8 +3015,10 @@ def main(argv=None):
     print("largest footprint: %.2f GB" % (big / 1e9))
     for design, cores, name, fp in skipped:
         print("skipped (footprint %.2f GB > --max-gb): %s/%d/%s" % (fp / 1e9, design, cores, name))
-    if not os.path.exists(args.fedavg):
-        print("warning: %s does not exist yet (build it with make in workloads/fedavg)" % args.fedavg)
+    local_fedavg = os.path.join(REPO, "workloads", "fedavg", "fedavg")
+    if not os.path.exists(local_fedavg):
+        print("warning: %s does not exist yet (build it with make in workloads/fedavg)" % local_fedavg)
+    print("commands use: %s" % args.fedavg)
     return 0
 
 
@@ -3247,11 +3261,15 @@ def run_gen(tmp, extra):
     with Quiet():
         gen.main(args)
     rows = list(csv.DictReader(open(os.path.join(tmp, "config_files", "t", "manifest.csv"))))
+    ROOT[0] = tmp
     return rows
 
 
+ROOT = [None]   # folder the configs were generated into (paths in the manifest are relative)
+
+
 def cfg_text(r):
-    return open(r["cfg"]).read()
+    return open(os.path.join(ROOT[0], r["cfg"])).read()
 
 
 def test_full_matrix(tmp):
@@ -3352,6 +3370,18 @@ def test_options(tmp):
     rows = run_gen(tmp, ["--models", "resnet50", "--clients", "8,128", "--variants", "dense",
                          "--designs", "ndp_aa", "--cores", "32", "--max-gb", "4"])
     CHECK([r["K"] for r in rows] == ["8"], "max-gb should keep K=8 (0.9 GB) and skip K=128 (13 GB)")
+    # generating on the host for the container: paths relative, command uses the container repo
+    with Quiet():
+        gen.main(["--root", tmp, "--tag", "h", "--repo-path", "/DAMOV", "--designs", "ndp_aa",
+                  "--cores", "4", "--models", "tiny", "--clients", "8", "--variants", "dense"])
+    hrows = list(csv.DictReader(open(os.path.join(tmp, "config_files", "h", "manifest.csv"))))
+    hlist = open(os.path.join(tmp, "config_files", "h", "runlist.txt")).read().split()
+    CHECK(hlist == ["config_files/h/ndp_aa/4/tiny_K8_dense.cfg"],
+          "run list paths must be relative to simulator/, got %s" % hlist)
+    CHECK(hrows[0]["command"].startswith("/DAMOV/workloads/fedavg/fedavg 4 1 "),
+          "--repo-path not used in the command: %s" % hrows[0]["command"])
+    htext = open(os.path.join(tmp, hlist[0])).read()
+    CHECK(tmp not in htext, "config contains a host path")
     for bad_args, what in ((["--cores", "48"], "48 cores"), (["--models", "vgg"], "unknown model")):
         try:
             with Quiet():
@@ -3464,48 +3494,60 @@ if __name__ == "__main__":
 | T2 settings | in every config: no placeholder left; `cores` and per-core `caches` equal the core count; `pimMode` true only for NDP; `networkOverhead = true` only for NDP; prefetcher only in `host_pref`; instruction limits raised; stats path written; braces balanced; HMC memory by default |
 | T3 commands | every command is `fedavg CORES LAYOUT d K AFFINITY VARIANT PARAM` with the right values for the design, model and variant |
 | T4 footprint | the estimate equals `fedavg`'s formula (dense d = 1M, K = 8 gives exactly the 36052992 bytes `fedavg` printed) |
-| T5 options | `--host-mem ddr4` changes host configs only; `--no-network-overhead`; `--max-gb 4` keeps ResNet-50 K = 8 (0.9 GB) and skips K = 128 (13 GB); 48 cores and unknown models are rejected |
+| T5 options | `--host-mem ddr4` changes host configs only; `--no-network-overhead`; `--max-gb 4` keeps ResNet-50 K = 8 (0.9 GB) and skips K = 128 (13 GB); 48 cores and unknown models are rejected; `--repo-path /DAMOV` gives relative run-list paths, `/DAMOV/...` commands and no host path in any config |
 | T6 checker | on fabricated results: correct runs pass; it reports a high ALIGNAGG fraction, a low client-major fraction, differing checksums, `affinity: BROKEN`, an unfinished ROI, host runs that count vault accesses, and missing stats |
 
 The runner was tested with a fake ZSim that runs the real `fedavg`: 24 configs run with 2
 jobs; a second run skips all 24; a crashing run is reported, exits non-zero, and the
-checker flags it (C1, C2). Found and fixed: the failure message lost the log's folder in
+checker flags it (C1, C2). Also tested the host/container split: configs generated with
+`--repo-path` pointing at a second path to the repo, run from that path, checked from the first:
+8/8 done, check PASSED. Found and fixed: the failure message lost the log's folder in
 parallel workers.
 
-### How to run Step 5 (inside the container)
+### How to run Step 5
 
-**5a. Unit tests** (use `python3`; if the container only has `python`, use that, since the
-scripts work with 2.7 too):
+Python runs **on the host** (ssh shell); ZSim runs **in the container**. Both see the same
+files (`/home/neardata_fedavg/DAMOV` on the host is `/DAMOV` in the container).
+
+**5a. Unit tests** (host):
 
 ```bash
-cd /DAMOV/simulator && python3 tests/alignagg/test_step5_configs.py
+cd /home/neardata_fedavg/DAMOV/simulator && python3 tests/alignagg/test_step5_configs.py
 ```
 
-Pass condition: `28 checks passed, 0 failed` and `STEP 5 TESTS PASSED`.
+Pass condition: `31 checks passed, 0 failed` and `STEP 5 TESTS PASSED`. (If the host has
+only `python`, use it; the scripts work with 2.7 too.)
 
 **5b. A real mini-sweep:** tiny model, K = 8, dense, 4 and 32 cores, all four designs (8
-simulations):
+simulations).
+
+Generate (host). `--repo-path /DAMOV` makes the commands use the container's path:
 
 ```bash
-cd /DAMOV/simulator && python3 scripts/alignagg_configs.py --tag smoke5 --models tiny --clients 8 --variants dense --cores 4,32
+cd /home/neardata_fedavg/DAMOV/simulator && python3 scripts/alignagg_configs.py --tag smoke5 --models tiny --clients 8 --variants dense --cores 4,32 --repo-path /DAMOV
 ```
+
+It prints `commands use: /DAMOV/workloads/fedavg/fedavg`. Ignore a warning that the binary
+does not exist if it was only built in the container.
+
+Run (container):
 
 ```bash
-cd /DAMOV/simulator && bash scripts/alignagg_run.sh config_files/smoke5/runlist.txt
+docker exec -it damov_neardata_fedavg bash -c "cd /DAMOV/simulator && bash scripts/alignagg_run.sh config_files/smoke5/runlist.txt"
 ```
 
-```bash
-cd /DAMOV/simulator && python3 tests/alignagg/check_step5.py config_files/smoke5/manifest.csv
-```
-
-Pass condition: `STEP 5 RUN CHECK PASSED`. Expected remote fractions: `ndp_cm` ≈ 0.97 at both
-core counts; `ndp_aa` ≈ 0.875 at 4 cores and ≈ 0 at 32 cores. All 8 checksums equal.
-
-**5c. File ownership** (host shell):
+Fix ownership, then check (host):
 
 ```bash
 sudo chown -R neardata_fedavg:"$(id -gn neardata_fedavg)" /home/neardata_fedavg/DAMOV
 ```
+
+```bash
+cd /home/neardata_fedavg/DAMOV/simulator && python3 tests/alignagg/check_step5.py config_files/smoke5/manifest.csv
+```
+
+Pass condition: `STEP 5 RUN CHECK PASSED`. Expected remote fractions: `ndp_cm` ≈ 0.97 at both
+core counts; `ndp_aa` ≈ 0.875 at 4 cores and ≈ 0 at 32 cores. All 8 checksums equal.
 
 ### Decision needed: host memory
 

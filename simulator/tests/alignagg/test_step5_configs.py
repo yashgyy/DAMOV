@@ -47,11 +47,15 @@ def run_gen(tmp, extra):
     with Quiet():
         gen.main(args)
     rows = list(csv.DictReader(open(os.path.join(tmp, "config_files", "t", "manifest.csv"))))
+    ROOT[0] = tmp
     return rows
 
 
+ROOT = [None]   # folder the configs were generated into (paths in the manifest are relative)
+
+
 def cfg_text(r):
-    return open(r["cfg"]).read()
+    return open(os.path.join(ROOT[0], r["cfg"])).read()
 
 
 def test_full_matrix(tmp):
@@ -152,6 +156,18 @@ def test_options(tmp):
     rows = run_gen(tmp, ["--models", "resnet50", "--clients", "8,128", "--variants", "dense",
                          "--designs", "ndp_aa", "--cores", "32", "--max-gb", "4"])
     CHECK([r["K"] for r in rows] == ["8"], "max-gb should keep K=8 (0.9 GB) and skip K=128 (13 GB)")
+    # generating on the host for the container: paths relative, command uses the container repo
+    with Quiet():
+        gen.main(["--root", tmp, "--tag", "h", "--repo-path", "/DAMOV", "--designs", "ndp_aa",
+                  "--cores", "4", "--models", "tiny", "--clients", "8", "--variants", "dense"])
+    hrows = list(csv.DictReader(open(os.path.join(tmp, "config_files", "h", "manifest.csv"))))
+    hlist = open(os.path.join(tmp, "config_files", "h", "runlist.txt")).read().split()
+    CHECK(hlist == ["config_files/h/ndp_aa/4/tiny_K8_dense.cfg"],
+          "run list paths must be relative to simulator/, got %s" % hlist)
+    CHECK(hrows[0]["command"].startswith("/DAMOV/workloads/fedavg/fedavg 4 1 "),
+          "--repo-path not used in the command: %s" % hrows[0]["command"])
+    htext = open(os.path.join(tmp, hlist[0])).read()
+    CHECK(tmp not in htext, "config contains a host path")
     for bad_args, what in ((["--cores", "48"], "48 cores"), (["--models", "vgg"], "unknown model")):
         try:
             with Quiet():

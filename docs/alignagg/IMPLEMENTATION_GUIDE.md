@@ -4294,7 +4294,7 @@ cd /DAMOV/simulator && bash scripts/alignagg_configs.sh --tag cal --models mobil
 ```
 
 ```bash
-(while sleep 30; do free -g | awk '/Mem:/ {print strftime("%T"), "used", $3, "GB"}'; done) > cal_mem.log 2>&1 & MEMPID=$!; time bash scripts/alignagg_run.sh config_files/cal/runlist.txt 8; kill $MEMPID
+(while sleep 30; do echo "$(date +%T) used $(free -g | awk '/Mem:/ {print $3}') GB"; done) > cal_mem.log 2>&1 & MEMPID=$!; time bash scripts/alignagg_run.sh config_files/cal/runlist.txt 8; kill $MEMPID
 ```
 
 ```bash

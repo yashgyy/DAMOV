@@ -130,5 +130,19 @@ out=$(bash scripts/alignagg_run_budget.sh config_files/t8/manifest.csv 20 16 2>&
 echo "$out" | grep -q "^FAILED config_files/t8/bad.cfg (exit 2" && [ $rc != 0 ] && echo "$out" | grep -q "finished: 1 of 2" \
     && ok "T8 failure reported, exit $rc" || bad "T8" "rc=$rc $(echo "$out" | tail -n 2)"
 
+# T9: a simulation already running (started by an earlier runner whose main process was stopped)
+# is adopted: charged, not started again, waited for. Budget 8: b (charge 5) must wait for a (5).
+mk t9 "a 4 1.0" "b 4 0.2"
+meminfo 120; rm -f "$EVLOG"; mkdir -p zsim_stats/t9
+( "$ZSIM" config_files/t9/a.cfg > zsim_stats/t9/a.log 2>&1; grep -q "ROI end" zsim_stats/t9/a.log && touch zsim_stats/t9/a.done ) &
+sleep 0.2
+out=$(bash scripts/alignagg_run_budget.sh config_files/t9/manifest.csv 8 16 2>&1); rc=$?
+wait
+na=$(grep -c '^S .*/a\.cfg' "$EVLOG"); ae=$(awk '$1 == "E" && $3 ~ /\/a\.cfg/ { print $2 }' "$EVLOG"); bs=$(awk '$1 == "S" && $3 ~ /\/b\.cfg/ { print $2 }' "$EVLOG")
+if [ $rc = 0 ] && [ "$na" = 1 ] && [ -n "$bs" ] && [ "$bs" -gt "$ae" ] && echo "$out" | grep -q "^adopted 1 running" \
+   && echo "$out" | grep -q "^adopt  config_files/t9/a.cfg" && echo "$out" | grep -q "finished: 2 of 2"; then
+    ok "T9 running simulation adopted: started once, charged (b waits for it), counted when done"
+else bad "T9" "rc=$rc a started $na times; $(echo "$out" | tail -n 3 | tr '\n' ' ')"; fi
+
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]

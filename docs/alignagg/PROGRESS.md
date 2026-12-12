@@ -335,6 +335,12 @@ not guaranteed to run on core t.
   K = 128 run stays flat at 6.0 GB (available 113.6 → 113.9 GB over 3 min; 119.6 GB after exit),
   i.e. its footprint and nothing more (before: +1.6 GB/min). Budget-runner tests 8/8 pass.
 - **Your run 7e-2 (sweep under 68 GB): running.** Started 2026-12-12; after ~2.5 h: 5 done, 16 running, 555 waiting, no failures; ~53–56 GB used. 1-core host ResNet-18 K = 128 fold2 took 57 min. Multi-core runs are not faster to simulate than 1-core (calibration: host 63 s at 1 core, 34–83 s at 4–64), so the split script's 1-core ×3 weight underestimates them; revised total estimate ~12–20 h.
+  - Load average 25 on 96 CPUs, 82 GB available: the 16-at-once limit was the bottleneck.
+    Prepared 7f: the runner adopts simulations already running (charged, not restarted, waited
+    for), so it can be restarted with a higher limit (40) without duplicating runs; test T9;
+    handover checked here with a fake ZSim. Also corrected the guide: stop only the runner's main
+    process (`pkill -o -f`), since plain `pkill -f` also kills the helpers that write `.done`.
+- **Your run 7f (stop old runner's main process, new runner, limit 40):** _pending_
 
 ### Step 8: Metrics and energy (Waiting for you)
 

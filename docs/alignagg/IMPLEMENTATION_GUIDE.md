@@ -4690,12 +4690,26 @@ reap() {
     PIDS=$keep
 }
 
+# Adopt simulations of this manifest that are already running (e.g. started by an earlier
+# runner whose main process was stopped): charge them, do not start them again, and wait
+# for them at the end. Their own runner helper still writes <stats>.done.
+declare -A ADOPTED                                     # cfg -> pid
+while read -r pid cfg; do
+    [ -n "${CHARGE[$cfg]+x}" ] || continue
+    [ -n "${ADOPTED[$cfg]+x}" ] && continue
+    ADOPTED[$cfg]=$pid; RUN_CHARGE[$pid]=${CHARGE[$cfg]}; PIDS="$PIDS $pid"
+    CHARGED=$((CHARGED + CHARGE[$cfg]))
+done < <(ps -eo pid=,args= | awk '{ for (i = 2; i < NF; i++) if ($i ~ /zsim$/ && $NF ~ /\.cfg$/) { print $1, $NF; break } }')
+PEAK=$CHARGED
+
 echo "running ${#ORDER[@]} configs: budget ${BUDGET_GB} GB, at most $MAX_JOBS at once," \
      "overhead ${OVERHEAD_GB} GB per run, keep ${RESERVE_GB} GB free (available now $((BASE / 1024)) GB)"
+[ "$(echo $PIDS | wc -w)" -gt 0 ] && echo "adopted $(echo $PIDS | wc -w) running simulations (charged $((CHARGED / 1024)) GB)"
 for cfg in "${ORDER[@]}"; do
     stats=$(stats_of "$cfg")
     if [ -z "$stats" ]; then echo "FAILED $cfg (no stats path in config)"; continue; fi
     if [ -f "$stats.done" ]; then echo "skip   $cfg (already done)"; continue; fi
+    if [ -n "${ADOPTED[$cfg]+x}" ]; then echo "adopt  $cfg (already running, pid ${ADOPTED[$cfg]})"; continue; fi
     need=${CHARGE[$cfg]}
     [ "$need" -gt "$BUDGET" ] && need=$BUDGET     # too big for the budget: runs alone
     waited=0
@@ -4720,6 +4734,7 @@ for cfg in "${ORDER[@]}"; do
 done
 wait
 reap
+while [ -n "$(echo $PIDS)" ]; do sleep "$POLL"; reap; done   # adopted runs are not our children
 
 done_count=0
 for cfg in "${ORDER[@]}"; do
@@ -4866,11 +4881,25 @@ out=$(bash scripts/alignagg_run_budget.sh config_files/t8/manifest.csv 20 16 2>&
 echo "$out" | grep -q "^FAILED config_files/t8/bad.cfg (exit 2" && [ $rc != 0 ] && echo "$out" | grep -q "finished: 1 of 2" \
     && ok "T8 failure reported, exit $rc" || bad "T8" "rc=$rc $(echo "$out" | tail -n 2)"
 
+# T9: a simulation already running (started by an earlier runner whose main process was stopped)
+# is adopted: charged, not started again, waited for. Budget 8: b (charge 5) must wait for a (5).
+mk t9 "a 4 1.0" "b 4 0.2"
+meminfo 120; rm -f "$EVLOG"; mkdir -p zsim_stats/t9
+( "$ZSIM" config_files/t9/a.cfg > zsim_stats/t9/a.log 2>&1; grep -q "ROI end" zsim_stats/t9/a.log && touch zsim_stats/t9/a.done ) &
+sleep 0.2
+out=$(bash scripts/alignagg_run_budget.sh config_files/t9/manifest.csv 8 16 2>&1); rc=$?
+wait
+na=$(grep -c '^S .*/a\.cfg' "$EVLOG"); ae=$(awk '$1 == "E" && $3 ~ /\/a\.cfg/ { print $2 }' "$EVLOG"); bs=$(awk '$1 == "S" && $3 ~ /\/b\.cfg/ { print $2 }' "$EVLOG")
+if [ $rc = 0 ] && [ "$na" = 1 ] && [ -n "$bs" ] && [ "$bs" -gt "$ae" ] && echo "$out" | grep -q "^adopted 1 running" \
+   && echo "$out" | grep -q "^adopt  config_files/t9/a.cfg" && echo "$out" | grep -q "finished: 2 of 2"; then
+    ok "T9 running simulation adopted: started once, charged (b waits for it), counted when done"
+else bad "T9" "rc=$rc a started $na times; $(echo "$out" | tail -n 3 | tr '\n' ' ')"; fi
+
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]
 ```
 
-### Step 7e unit tests (8 checks, about 7 s)
+### Step 7e unit tests (9 checks, about 8 s)
 
 | Test | Checks |
 |---|---|
@@ -4882,8 +4911,9 @@ echo "$pass passed, $fail failed"
 | T6 | with only 12 GB available it waits (6 GB charge + 10 GB reserve), then starts once memory is freed |
 | T7 | 11 GB taken elsewhere during the sweep: a run that fits by charges but not by measured use waits |
 | T8 | a failed run is reported, exit code non-zero |
+| T9 | a simulation already running (from a runner whose main process was stopped) is adopted: charged, not started again, counted when done |
 
-Checked here: 8/8 pass, three times in a row. Each of three planted bugs (no measured-use check,
+Checked here: 9/9 pass, three times in a row. Each of four planted bugs (no adoption, no measured-use check,
 no budget check, no reserve check) makes at least one test fail.
 
 #### Run (inside the container, after 7d-1 and 7d-2)
@@ -4894,7 +4924,7 @@ no budget check, no reserve check) makes at least one test fail.
 cd /DAMOV/simulator && bash tests/alignagg/test_step7_budget.sh
 ```
 
-Expect `8 passed, 0 failed`.
+Expect `9 passed, 0 failed`.
 
 **7e-2. Start the sweep** (nothing else from the sweep should be running):
 
@@ -4908,14 +4938,71 @@ cd /DAMOV/simulator && nohup bash scripts/alignagg_run_budget.sh config_files/ma
 grep -c "^done" sweep.log; grep FAILED sweep.log; tail -n 3 sweep.log; awk '/MemAvailable/ {printf "available %.1f GB\n", $2 / 1048576}' /proc/meminfo
 ```
 
-The `start` lines show the charge of each run and the total charged. To stop starting new runs
-(the ones going finish): `pkill -f alignagg_run_budget.sh`. Starting the same command again later
-continues where it stopped.
+The `start` lines show the charge of each run and the total charged. To stop starting new runs,
+stop only the runner's main process (the oldest): `pkill -o -f alignagg_run_budget.sh`. The
+simulations going and their helpers keep running and still write their `.done` files. (Plain
+`pkill -f alignagg_run_budget.sh` would also kill the helpers: the simulations would finish but
+leave no `.done`, so they would run again later.) Starting the runner again adopts the
+simulations still running (see 7f) and continues with the rest.
 
 When the log ends with `finished: ...`:
 
 ```bash
 bash tests/alignagg/check_step5.sh config_files/main/manifest.csv > check_main.txt; tail -n 30 check_main.txt
+```
+
+### 7f. More runs at once without restarting (found in run 7e-2)
+
+**What 7e-2 showed** (after ~2.5 h): 5 done, 16 running; load average 25 on 96 CPUs and 82 GB
+available: the limit of 16 simulations at once, not memory or CPU, was holding the sweep back.
+Simply restarting the runner with a higher limit would start the 16 running simulations a second
+time (and delete their files). So the runner now **adopts** simulations that are already running:
+at start it looks for processes `.../zsim <cfg>` whose cfg is in the manifest, charges them, does
+not start them again, and at the end waits for them. Their old helper (the runner's background
+subshell) is still alive and writes their `.done` file.
+
+Checked here with a fake ZSim: a runner with limit 2 was started; after 1 s only its main process
+was stopped (`pkill -o -f`); a new runner with limit 4 adopted the 2 running simulations, started
+the other 6 (never more than 4 at once), and all 8 ended with a `.done` file. Unit test T9.
+
+#### Run (inside the container)
+
+Order matters: stop the old runner first, then replace the file.
+
+**7f-1. Stop only the old runner's main process** (the oldest process with that name). Its
+helpers and the 16 simulations keep running:
+
+```bash
+cd /DAMOV/simulator && pkill -o -f alignagg_run_budget.sh; sleep 2; ps -eo args | grep -c "[o]pt/zsim .*cfg"
+```
+
+Expect `16` (all simulations still running).
+
+**7f-2. Replace `simulator/scripts/alignagg_run_budget.sh` and
+`simulator/tests/alignagg/test_step7_budget.sh`** with the new versions (both in full in 7e
+above), then run the tests (expect `9 passed, 0 failed`):
+
+```bash
+bash tests/alignagg/test_step7_budget.sh
+```
+
+**7f-3. Start the new runner**, same 68 GB budget, up to 40 at once, with its own log (the old
+helpers still write to `sweep.log`):
+
+```bash
+nohup bash scripts/alignagg_run_budget.sh config_files/main/manifest.csv 68 40 > sweep2.log 2>&1 &
+```
+
+```bash
+sleep 20; head -n 3 sweep2.log; grep -c "^adopt " sweep2.log; grep "^start" sweep2.log | tail -n 3
+```
+
+Expect `adopted 16 running simulations`, 16 `adopt` lines and new `start` lines.
+
+**Progress, any time** (counts `.done` files, so both logs are covered):
+
+```bash
+d=$(find zsim_stats/main -name "*.done" | wc -l); r=$(ps -eo args | grep -c "[o]pt/zsim .*cfg"); echo "done $d, running $r, waiting $((576 - d - r))"; grep -h FAILED sweep.log sweep2.log; awk '/MemAvailable/ {printf "available %.1f GB\n", $2 / 1048576}' /proc/meminfo; uptime
 ```
 
 

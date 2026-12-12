@@ -106,12 +106,26 @@ reap() {
     PIDS=$keep
 }
 
+# Adopt simulations of this manifest that are already running (e.g. started by an earlier
+# runner whose main process was stopped): charge them, do not start them again, and wait
+# for them at the end. Their own runner helper still writes <stats>.done.
+declare -A ADOPTED                                     # cfg -> pid
+while read -r pid cfg; do
+    [ -n "${CHARGE[$cfg]+x}" ] || continue
+    [ -n "${ADOPTED[$cfg]+x}" ] && continue
+    ADOPTED[$cfg]=$pid; RUN_CHARGE[$pid]=${CHARGE[$cfg]}; PIDS="$PIDS $pid"
+    CHARGED=$((CHARGED + CHARGE[$cfg]))
+done < <(ps -eo pid=,args= | awk '{ for (i = 2; i < NF; i++) if ($i ~ /zsim$/ && $NF ~ /\.cfg$/) { print $1, $NF; break } }')
+PEAK=$CHARGED
+
 echo "running ${#ORDER[@]} configs: budget ${BUDGET_GB} GB, at most $MAX_JOBS at once," \
      "overhead ${OVERHEAD_GB} GB per run, keep ${RESERVE_GB} GB free (available now $((BASE / 1024)) GB)"
+[ "$(echo $PIDS | wc -w)" -gt 0 ] && echo "adopted $(echo $PIDS | wc -w) running simulations (charged $((CHARGED / 1024)) GB)"
 for cfg in "${ORDER[@]}"; do
     stats=$(stats_of "$cfg")
     if [ -z "$stats" ]; then echo "FAILED $cfg (no stats path in config)"; continue; fi
     if [ -f "$stats.done" ]; then echo "skip   $cfg (already done)"; continue; fi
+    if [ -n "${ADOPTED[$cfg]+x}" ]; then echo "adopt  $cfg (already running, pid ${ADOPTED[$cfg]})"; continue; fi
     need=${CHARGE[$cfg]}
     [ "$need" -gt "$BUDGET" ] && need=$BUDGET     # too big for the budget: runs alone
     waited=0
@@ -136,6 +150,7 @@ for cfg in "${ORDER[@]}"; do
 done
 wait
 reap
+while [ -n "$(echo $PIDS)" ]; do sleep "$POLL"; reap; done   # adopted runs are not our children
 
 done_count=0
 for cfg in "${ORDER[@]}"; do

@@ -1358,6 +1358,17 @@ between `++mem_req_count;` and `return true;`:
             }
 ```
 
+**Check Edit 3's position** (easy to put in the wrong branch, since the two `++` lines also
+appear in the host path a few lines further down):
+
+```bash
+grep -n "if(pim_mode_enabled){\|ALIGNAGG: local vs remote\|Packet packet = form_request_packet(req);" simulator/ramulator/HMC_Memory.h
+```
+
+The `ALIGNAGG: local vs remote` line number must lie **between** the other two (reference
+file: 730, 767, 779). If it comes after the `Packet packet` line, the block is in the host
+branch: the unit test then shows T1/T2 passing but local = remote = 0 for every core.
+
 Only accepted requests are counted (a request the vault queue refuses is retried by ZSim
 and counted when accepted), and only in PIM mode; the host path is untouched.
 

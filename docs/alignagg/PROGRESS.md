@@ -84,7 +84,12 @@ not guaranteed to run on core t.
     missing ZSim. Found and fixed: stale results from an earlier run were being read.
   - ZSim itself could not be run in the cloud session (needs the container's Pin and
     compiler).
-- **Your run 3a (Ramulator unit test):** _pending_
+- **Your run 3a, attempt 1 (2026-12-12): FAILED.** T1 and T2 passed; T3/T4 failed with
+  local = remote = 0 for every core (32 PIM cores). Diagnosis: the counters exist and are
+  printed, but the counting code (Edit 3) never runs on the PIM path, most likely because
+  it was inserted into the host (non-PIM) copy of the same lines. Guide updated with a
+  `grep` check of Edit 3's position.
+- **Your run 3a, attempt 2:** _pending_
 - **Your run 3b (ZSim smoke test):** _pending_
 - **Changes:**
   - Edited `simulator/ramulator/HMC_Memory.h` (4 additions: declare, initialise, count,

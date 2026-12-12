@@ -17,7 +17,7 @@ this branch under `workloads/fedavg/`, identical to the guide.
 | 5 | Register the workload with DAMOV-SIM (config generator, runner, checker) | Done | 38 unit checks (bash); 8-run ZSim mini-sweep (C1–C5); prefetcher fix at 4/16/32/64 cores; DDR4 host smoke run | 2026-12-12 |
 | 6 | Remote-vault penalty actually applied; correct for 64 NDP cores | Done | Ramulator test (6 runs, T1–T6) + ZSim runs at 4/32/64 cores | 2026-12-12 |
 | 7 | Run the sweep | Waiting for you (7a calibration) | checker C1–C5 on every batch | — |
-| 8 | Extract metrics and energy, fill in the paper | Not started | — | — |
+| 8 | Extract metrics and energy, fill in the paper | Waiting for you (8a metrics tool) | 26 checks + run on `cal` | — |
 
 The plan was renumbered on 2026-12-12: Step 2 ("verify mapping and pinning") was split into
 Step 2 (fix thread-to-core assignment in the workload) and Step 3 (Ramulator counters and
@@ -304,6 +304,15 @@ not guaranteed to run on core t.
   > 4 GB (ResNet-18/50, K = 128, dense) 5 at a time, 544 others 10 at a time, both longest first,
   in the background. Estimate ~10 h wall, ~2–3 GB disk.
 - **Your run 7b:** _pending_
+
+### Step 8: Metrics and energy (Waiting for you)
+
+- **Prepared:** 2026-12-12. `scripts/alignagg_metrics.sh` (results.csv per manifest: cycles,
+  time, speedup vs 1-core host, instrs, DRAM requests, words moved, remote fraction, penalty,
+  hops, energy split core / array / movement) and `tests/alignagg/test_step8_metrics.sh`
+  (26 checks; 6 planted bugs caught).
+- **Energy parameters are placeholders** (see the guide); values and sources to be decided.
+- **Your run 8a (tests + metrics on `cal`):** _pending_
 
 ## Environment
 

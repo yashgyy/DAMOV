@@ -4391,3 +4391,330 @@ bash tests/alignagg/check_step5.sh config_files/main/manifest.csv > check_main.t
 ```
 
 A failed run can be retried by starting the same `alignagg_run.sh` line again: finished runs are skipped.
+
+
+---
+
+## Step 8: Extract metrics and energy
+
+**Goal:** one CSV row per run with the paper's metrics: aggregation time, speedup over the 1-core
+host, words moved across the memory channel or a unit boundary, remote fraction, and energy.
+Bash and awk only.
+
+Facts it relies on (checked in the ZSim source):
+- ZSim counts only the measured region: `zsim_roi_end` puts it back into fast-forward
+  (`zsim.cpp`, `HandleMagicOp`).
+- `zsim.out` can hold several dumps separated by `===`; the last one is final.
+- Both templates run at 2400 MHz.
+- The NDP template's `l3` is a pass-through (`bypass = true`), so NDP cores have their 32 kB L1
+  only, as in Table I.
+
+Metric definitions:
+
+| column | definition |
+|---|---|
+| cycles | largest per-core `cycles` in the last dump (the measured region ends when the last core finishes) |
+| time_ms | cycles / 2400 MHz |
+| speedup | time of the 1-core `host` run with the same model, K and variant / this time |
+| instrs | sum of per-core `instrs` in the last dump |
+| dram_reqs | Ramulator `read_requests` + `write_requests` (64 B each) |
+| words_moved | host: every DRAM request crosses the channel; NDP: every remote-vault request crosses a unit boundary; 16 words (4 B) per request |
+| remote_frac, remote_penalty_ns | Step 3 and Step 6 statistics |
+| hops | `network_delay_cycles` / (6 × reads + 5 × writes) / requests, i.e. delay cycles divided by the run's average cycles per hop |
+| E_core_uJ | instrs × `E_INSTR_HOST` or `E_INSTR_NDP` |
+| E_array_uJ | DRAM bits × `E_ARRAY_BIT` |
+| E_move_uJ | host: DRAM bits × `E_OFFCHIP_BIT`; NDP: DRAM bits × `E_TSV_BIT` + hops × 512 × `E_HOP_BIT` |
+
+**The energy parameters are placeholders** (100 / 50 pJ per instruction, 2 pJ/bit array, 15 pJ/bit
+off-chip, 1 pJ/bit TSV, 0.5 pJ/bit per hop). Values must be chosen and cited in the paper; each one
+can be set from the environment without editing the script, for example
+`E_OFFCHIP_BIT=20 bash scripts/alignagg_metrics.sh ...`.
+
+### New file: `simulator/scripts/alignagg_metrics.sh`
+
+```bash
+#!/bin/bash
+# Extract the paper's metrics from a finished run list (Step 8).
+# Needs only bash and awk (no Python).
+#
+# usage (from simulator/): bash scripts/alignagg_metrics.sh config_files/<tag>/manifest.csv [ROOT]
+#   ROOT: folder the stats paths are relative to (default .)
+# Writes <manifest dir>/results.csv and prints a summary.
+#
+# Per run (stats of the measured region only; ZSim fast-forwards outside it):
+#   cycles      largest per-core "cycles" in the last dump of <stats>.zsim.out
+#   time_ms     cycles / FREQ_MHZ (both templates run at 2400 MHz)
+#   speedup     time of the 1-core host run with the same model, K and variant / time
+#   instrs      sum of per-core "instrs" in the last dump
+#   dram_reqs   ramulator read_requests + write_requests (64 B each)
+#   words_moved words (4 B) that cross the memory channel (host: every DRAM request)
+#               or a unit boundary (NDP: every remote-vault request): 16 per request
+#   remote_frac, penalty_ns   from the Step 3 / Step 6 Ramulator statistics
+#   hops        remote-vault hops, from network_delay_cycles (6 cycles per hop for a
+#               read, 5 for a write; weighted by the run's read/write mix)
+#   energy (uJ) core + DRAM array + data movement, with the parameters below
+#
+# Energy parameters (pJ). PLACEHOLDERS: choose values and cite their source in the
+# paper; override any of them from the environment, e.g. E_OFFCHIP_BIT=15 bash ...
+: "${FREQ_MHZ:=2400}"
+: "${E_INSTR_HOST:=100}"   # host OOO core, per instruction (incl. its caches)
+: "${E_INSTR_NDP:=50}"     # NDP core, per instruction (L1 only)
+: "${E_ARRAY_BIT:=2}"      # DRAM array access, per bit (host and NDP)
+: "${E_OFFCHIP_BIT:=15}"   # host: off-chip DDR4 channel I/O, per bit
+: "${E_TSV_BIT:=1}"        # NDP: through-silicon vias inside the stack, per bit
+: "${E_HOP_BIT:=0.5}"      # NDP: logic-layer network, per hop per bit
+set -u
+
+MANIFEST="${1:-}"
+ROOT="${2:-.}"
+if [ -z "$MANIFEST" ]; then sed -n '2,30p' "$0"; exit 2; fi
+[ -f "$MANIFEST" ] || { echo "manifest not found: $MANIFEST"; exit 2; }
+OUT="$(dirname "$MANIFEST")/results.csv"
+
+# One line per run with the raw numbers ("-" when missing).
+raw() {
+    local design cores model d K variant layout affinity pim fp cfg stats command
+    local zs rs zl rl
+    while IFS=, read -r design cores model d K variant layout affinity pim fp cfg stats command; do
+        [ "$design" = design ] && continue
+        [ -z "$design" ] && continue
+        zs="$ROOT/$stats.zsim.out"; rs="$ROOT/$stats.ramulator.stats"
+        zl="- -"
+        [ -f "$zs" ] && zl=$(awk '
+            /^===/ { if (have) { c = cy; i = in_ } cy = 0; in_ = 0; have = 0; next }
+            /^ *cycles:/ { have = 1; if ($2 + 0 > cy) cy = $2 + 0 }
+            /^ *instrs:/ { in_ += $2 }
+            END { if (have) { c = cy; i = in_ } if (c == "") print "- -"; else printf "%.0f %.0f\n", c, i }' "$zs")
+        rl="- - - - - -"
+        [ -f "$rs" ] && rl=$(awk '
+            function v(k) { return (k in s) ? s[k] : "-" }
+            $1 ~ /^ramulator\./ { k = substr($1, 11); if (!(k in s)) s[k] = $2 }
+            END { print v("read_requests"), v("write_requests"), v("remote_vault_requests"),
+                        v("remote_vault_fraction"), v("network_delay_cycles"), v("remote_penalty_ns_avg") }' "$rs")
+        echo "$design $cores $model $d $K $variant $pim $zl $rl"
+    done < <(tr -d '\r' < "$MANIFEST")
+}
+
+raw | awk -v f="$FREQ_MHZ" -v eih="$E_INSTR_HOST" -v ein="$E_INSTR_NDP" -v ea="$E_ARRAY_BIT" \
+          -v eo="$E_OFFCHIP_BIT" -v et="$E_TSV_BIT" -v eh="$E_HOP_BIT" -v out="$OUT" '
+function num(x) { return x == "-" ? 0 : x + 0 }
+{
+    n++
+    design[n] = $1; cores[n] = $2; model[n] = $3; K[n] = $5; variant[n] = $6; pim[n] = $7
+    cyc[n] = $8; ins[n] = $9; rd[n] = $10; wr[n] = $11; rem[n] = $12; frac[n] = $13
+    dly[n] = $14; pen[n] = $15
+    ok[n] = (cyc[n] != "-" && cyc[n] > 0)
+    t[n] = ok[n] ? cyc[n] / (f * 1000.0) : 0               # ms
+    key = model[n] " " K[n] " " variant[n]
+    if (design[n] == "host" && cores[n] == 1 && ok[n]) base[key] = t[n]
+}
+END {
+    print "design,cores,model,K,variant,cycles,time_ms,speedup,instrs,dram_reqs,words_moved,remote_frac,remote_penalty_ns,hops,E_core_uJ,E_array_uJ,E_move_uJ,E_total_uJ" > out
+    printf "%-9s %5s %-24s %12s %10s %8s %12s %7s %10s\n", "design", "cores", "run", "cycles", "time_ms", "speedup", "words_moved", "remote", "E_tot_uJ"
+    missing = 0
+    for (i = 1; i <= n; i++) {
+        key = model[i] " " K[i] " " variant[i]
+        reqs = num(rd[i]) + num(wr[i])
+        bits = reqs * 512
+        if (pim[i] == 1) {
+            words = num(rem[i]) * 16
+            mix = reqs > 0 ? (6 * num(rd[i]) + 5 * num(wr[i])) / reqs : 6
+            hops = num(dly[i]) / mix
+            ecore = num(ins[i]) * ein
+            emove = bits * et + hops * 512 * eh
+        } else {
+            words = reqs * 16
+            hops = 0
+            ecore = num(ins[i]) * eih
+            emove = bits * eo
+        }
+        earr = bits * ea
+        sp = (ok[i] && (key in base)) ? base[key] / t[i] : ""
+        if (!ok[i]) missing++
+        printf "%s,%s,%s,%s,%s,%s,%s,%s,%s,%d,%d,%s,%s,%.0f,%.3f,%.3f,%.3f,%.3f\n",
+            design[i], cores[i], model[i], K[i], variant[i],
+            ok[i] ? cyc[i] : "", ok[i] ? sprintf("%.6f", t[i]) : "", sp == "" ? "" : sprintf("%.4f", sp),
+            ins[i] == "-" ? "" : ins[i], reqs, words,
+            frac[i] == "-" ? "" : frac[i], pen[i] == "-" ? "" : pen[i], hops,
+            ecore / 1e6, earr / 1e6, emove / 1e6, (ecore + earr + emove) / 1e6 > out
+        printf "%-9s %5s %-24s %12s %10s %8s %12d %7s %10.1f\n", design[i], cores[i],
+            model[i] "_K" K[i] "_" variant[i], ok[i] ? cyc[i] : "-", ok[i] ? sprintf("%.3f", t[i]) : "-",
+            sp == "" ? "-" : sprintf("%.2f", sp), words, frac[i] == "-" ? "-" : sprintf("%.4f", frac[i]),
+            (ecore + earr + emove) / 1e6
+    }
+    print ""
+    print n " runs, " missing " without results; written to " out
+    exit missing > 0 ? 1 : 0
+}'
+```
+
+### New file: `simulator/tests/alignagg/test_step8_metrics.sh`
+
+```bash
+#!/bin/bash
+# Step 8 unit tests: scripts/alignagg_metrics.sh on fabricated stats with known answers.
+# usage (from simulator/): bash tests/alignagg/test_step8_metrics.sh
+set -u
+SIM="$(cd "$(dirname "$0")/../.." && pwd)"
+GEN="$SIM/scripts/alignagg_configs.sh"
+MET="$SIM/scripts/alignagg_metrics.sh"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/alignagg_step8_XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+PASS=0; FAIL=0
+CHECK() { if [ "$1" = 0 ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "   FAIL: $2"; fi; }
+near() { awk -v a="$1" -v b="$2" 'BEGIN { d = a - b; if (d < 0) d = -d; exit !(d <= 1e-6 * (b < 0 ? -b : b) + 1e-9) }'; }
+
+bash "$GEN" --root "$TMP" --tag t --models tiny --clients 8 --variants dense,sparse1 --cores 1,4 \
+     --fedavg /x/fedavg > /dev/null
+M="$TMP/config_files/t/manifest.csv"
+
+# Fabricated results. Cycles per core are given per run; the zsim.out has an
+# earlier partial dump that must be ignored.
+# zsim_out STATS "c0 c1 ..." "i0 i1 ..."
+zsim_out() {
+    local f="$TMP/$1.zsim.out" k=0
+    local -a ins=($3)
+    {
+        echo "# zsim stats"; echo "==="
+        echo "root: # Stats"; echo " ooo: # Core stats"
+        echo "  ooo-0: # Core stats"; echo "   cycles: 5 # x"; echo "   instrs: 7 # x"
+        echo "==="
+        echo "root: # Stats"; echo " ooo: # Core stats"
+        for c in $2; do
+            echo "  ooo-$k: # Core stats"; echo "   cycles: $c # x"; echo "   cCycles: 999999999 # x"
+            echo "   instrs: ${ins[$k]} # x"; echo "   approxInstrs: 123 # x"; k=$((k + 1))
+        done
+        echo "==="
+    } > "$f"
+}
+# ram_stats STATS reads writes [remote frac delay penalty]
+ram_stats() {
+    local f="$TMP/$1.ramulator.stats"
+    {
+        printf "ramulator.read_requests %s # x\n 0 %s\n" "$2" "$2"
+        printf "ramulator.write_requests %s # x\n 0 %s\n" "$3" "$3"
+        if [ $# -gt 3 ]; then
+            printf "ramulator.remote_vault_requests %s # x\n" "$4"
+            printf "ramulator.remote_vault_fraction %s # x\n" "$5"
+            printf "ramulator.network_delay_cycles %s # x\n" "$6"
+            printf "ramulator.remote_penalty_ns_avg %s # x\n" "$7"
+        fi
+    } > "$f"
+}
+st() { echo "zsim_stats/t/$1/$2/tiny_K8_$3"; }
+
+for v in dense sparse1; do
+    # host, 1 core: 2,400,000 cycles = 1 ms
+    zsim_out "$(st host 1 $v)" "2400000" "1000"
+    ram_stats "$(st host 1 $v)" 900 100
+    zsim_out "$(st host 4 $v)" "1200000 1000000 600000 900000" "10 20 30 40"
+    ram_stats "$(st host 4 $v)" 900 100
+    zsim_out "$(st host_pref 1 $v)" "1200000" "1000"
+    ram_stats "$(st host_pref 1 $v)" 900 100
+    zsim_out "$(st host_pref 4 $v)" "600000 600000 600000 600000" "1 1 1 1"
+    ram_stats "$(st host_pref 4 $v)" 900 100
+    # NDP: 1000 requests, 960 remote; delay 6*hops for 800 reads + 5*hops for 200 writes
+    zsim_out "$(st ndp_cm 1 $v)" "4800000" "2000"
+    ram_stats "$(st ndp_cm 1 $v)" 800 200 960 0.96 5800 18.5
+    zsim_out "$(st ndp_cm 4 $v)" "800000 800000 800000 800000" "500 500 500 500"
+    ram_stats "$(st ndp_cm 4 $v)" 800 200 960 0.96 5800 18.5
+    zsim_out "$(st ndp_aa 1 $v)" "4800000" "2000"
+    ram_stats "$(st ndp_aa 1 $v)" 800 200 960 0.96 5800 18.5
+    zsim_out "$(st ndp_aa 4 $v)" "300000 300000 300000 300000" "500 500 500 500"
+    ram_stats "$(st ndp_aa 4 $v)" 800 200 0 0.0 0 0
+done
+
+out=$(E_INSTR_HOST=100 E_INSTR_NDP=50 E_ARRAY_BIT=2 E_OFFCHIP_BIT=15 E_TSV_BIT=1 E_HOP_BIT=0.5 \
+      bash "$MET" "$M" "$TMP" 2>&1); rc=$?
+R="$TMP/config_files/t/results.csv"
+col() {  # col DESIGN CORES VARIANT COLUMN-NAME
+    awk -F, -v d="$1" -v c="$2" -v v="$3" -v name="$4" '
+        NR == 1 { for (i = 1; i <= NF; i++) h[$i] = i; next }
+        $1 == d && $2 == c && $5 == v { print $(h[name]) }' "$R"
+}
+
+echo "T1 output"
+CHECK $([ "$rc" = 0 ] && [ -f "$R" ]; echo $?) "metrics failed (rc $rc): $out"
+CHECK $([ "$(tail -n +2 "$R" | wc -l)" = 16 ]; echo $?) "expected 16 result rows"
+
+echo "T2 cycles from the last dump, largest core; instructions summed"
+CHECK $([ "$(col host 4 dense cycles)" = 1200000 ]; echo $?) "host/4 cycles $(col host 4 dense cycles), expected 1200000"
+CHECK $([ "$(col host 4 dense instrs)" = 100 ]; echo $?) "host/4 instrs $(col host 4 dense instrs), expected 100 (not 7, not approxInstrs)"
+near "$(col host 1 dense time_ms)" 1; CHECK $? "host/1 time $(col host 1 dense time_ms), expected 1 ms"
+
+echo "T3 speedup over the 1-core host of the same model, K and variant"
+near "$(col host 1 dense speedup)" 1;   CHECK $? "host/1 speedup should be 1"
+near "$(col host 4 dense speedup)" 2;   CHECK $? "host/4 speedup $(col host 4 dense speedup), expected 2"
+near "$(col ndp_aa 4 dense speedup)" 8; CHECK $? "ndp_aa/4 speedup $(col ndp_aa 4 dense speedup), expected 8"
+near "$(col ndp_cm 1 sparse1 speedup)" 0.5; CHECK $? "ndp_cm/1 sparse1 speedup, expected 0.5"
+
+echo "T4 words moved: host = all DRAM requests, NDP = remote requests (16 words each)"
+CHECK $([ "$(col host 1 dense words_moved)" = 16000 ]; echo $?) "host words $(col host 1 dense words_moved), expected 16000"
+CHECK $([ "$(col ndp_cm 4 dense words_moved)" = 15360 ]; echo $?) "ndp_cm words $(col ndp_cm 4 dense words_moved), expected 15360"
+CHECK $([ "$(col ndp_aa 4 dense words_moved)" = 0 ]; echo $?) "ndp_aa/4 words $(col ndp_aa 4 dense words_moved), expected 0"
+
+echo "T5 hops from network_delay_cycles and the read/write mix"
+# mix = (6*800 + 5*200) / 1000 = 5.8 cycles per hop; 5800 / 5.8 = 1000 hops
+CHECK $([ "$(col ndp_cm 4 dense hops)" = 1000 ]; echo $?) "hops $(col ndp_cm 4 dense hops), expected 1000"
+
+echo "T6 energy"
+# host/1: core 1000*100 pJ; array 1000*512*2; move 1000*512*15 (pJ) -> uJ
+near "$(col host 1 dense E_core_uJ)" 0.1;     CHECK $? "host E_core $(col host 1 dense E_core_uJ), expected 0.1"
+near "$(col host 1 dense E_array_uJ)" 1.024;  CHECK $? "host E_array $(col host 1 dense E_array_uJ), expected 1.024"
+near "$(col host 1 dense E_move_uJ)" 7.68;    CHECK $? "host E_move $(col host 1 dense E_move_uJ), expected 7.68"
+near "$(col host 1 dense E_total_uJ)" 8.804;  CHECK $? "host E_total $(col host 1 dense E_total_uJ), expected 8.804"
+# ndp_cm/4: core 2000*50; array 512000*2; move 512000*1 + 1000 hops*512*0.5
+near "$(col ndp_cm 4 dense E_core_uJ)" 0.1;   CHECK $? "ndp E_core $(col ndp_cm 4 dense E_core_uJ), expected 0.1"
+near "$(col ndp_cm 4 dense E_move_uJ)" 0.768; CHECK $? "ndp E_move $(col ndp_cm 4 dense E_move_uJ), expected 0.768"
+near "$(col ndp_aa 4 dense E_move_uJ)" 0.512; CHECK $? "ndp_aa E_move $(col ndp_aa 4 dense E_move_uJ), expected 0.512"
+E_OFFCHIP_BIT=30 bash "$MET" "$M" "$TMP" > /dev/null 2>&1
+near "$(col host 1 dense E_move_uJ)" 15.36;   CHECK $? "E_OFFCHIP_BIT from the environment not applied"
+
+echo "T7 remote fraction and penalty passed through; host has none"
+CHECK $([ "$(col ndp_cm 4 dense remote_frac)" = 0.96 ]; echo $?) "remote_frac $(col ndp_cm 4 dense remote_frac)"
+CHECK $([ "$(col ndp_cm 4 dense remote_penalty_ns)" = 18.5 ]; echo $?) "penalty $(col ndp_cm 4 dense remote_penalty_ns)"
+CHECK $([ -z "$(col host 4 dense remote_frac)" ]; echo $?) "host remote_frac should be empty"
+
+echo "T8 a run without results is reported"
+rm -f "$TMP/$(st ndp_aa 4 dense).zsim.out"
+out=$(bash "$MET" "$M" "$TMP" 2>&1); rc=$?
+CHECK $([ "$rc" = 1 ] && echo "$out" | grep -q "1 without results"; echo $?) "missing run not reported (rc $rc)"
+CHECK $([ -z "$(col ndp_aa 4 dense speedup)" ]; echo $?) "missing run should have no speedup"
+
+echo
+echo "$PASS checks passed, $FAIL failed"
+if [ "$FAIL" = 0 ]; then echo "STEP 8 METRICS TESTS PASSED"; exit 0; else echo "STEP 8 METRICS TESTS FAILED"; exit 1; fi
+```
+
+### Step 8 unit tests (26 checks)
+
+| Test | What it checks |
+|---|---|
+| T1 | one row per manifest run |
+| T2 | cycles = largest core of the **last** dump (an earlier dump and `cCycles` are ignored); instrs summed (not `approxInstrs`); 2,400,000 cycles = 1 ms |
+| T3 | speedup against the 1-core `host` run of the same model, K and variant |
+| T4 | words moved: host = all DRAM requests × 16; NDP = remote requests × 16 |
+| T5 | hops from the delay cycles and the read/write mix |
+| T6 | every energy term against a hand calculation; a parameter from the environment is used |
+| T7 | remote fraction and penalty copied; empty for host |
+| T8 | a run without results is reported (exit code 1) and gets no speedup |
+
+**Checked in the cloud session:** 26/26. Planted bugs, each caught: first dump used (9 failures),
+cycles summed over cores (3), NDP words counted from all requests (2), speedup against `host_pref`
+(4), hops without the read/write mix (2), `approxInstrs` counted (4).
+
+### Run (inside the container; safe while the sweep runs)
+
+```bash
+cd /DAMOV/simulator && bash tests/alignagg/test_step8_metrics.sh
+```
+
+On the real calibration results (checks the parser against real ZSim and Ramulator files):
+
+```bash
+bash scripts/alignagg_metrics.sh config_files/cal/manifest.csv && head -3 config_files/cal/results.csv
+```
+
+Pass conditions: `STEP 8 METRICS TESTS PASSED`; for `cal`: `16 runs, 0 without results`, cycles of
+the 1-core runs equal to those from 7a (host 59157307, ndp_aa 146738834), host 1-core speedup 1.00,
+host rows with an empty remote fraction.

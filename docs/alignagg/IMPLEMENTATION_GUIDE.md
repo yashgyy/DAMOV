@@ -6483,3 +6483,16 @@ nohup bash scripts/alignagg_run_budget.sh config_files/aav2/manifest.csv 45 > aa
 The `grep -vc` must print 0. Budget 45 GB while the last `main` runs finish (the runner charges only
 its own manifest); 68 GB is fine once `main` is done. Results for the paper: `ndp_aa` from `aav2`,
 the other designs from `main`.
+
+## Step 10: Final results (after `main` 576/576 and `aav2` 144/144)
+
+Merge the two sweeps (ALIGNAGG from `aav2`, the other designs from `main`) and extract the metrics:
+
+```bash
+cd /DAMOV/simulator && mkdir -p config_files/final && { head -1 config_files/main/manifest.csv; awk -F, 'NR > 1 && $1 != "ndp_aa"' config_files/main/manifest.csv; awk -F, 'NR > 1' config_files/aav2/manifest.csv; } > config_files/final/manifest.csv && wc -l config_files/final/manifest.csv
+bash scripts/alignagg_metrics.sh config_files/final/manifest.csv > final_metrics.txt 2>&1; tail -2 final_metrics.txt
+```
+
+`wc -l` must print 577; the last line must say `576 runs, 0 without results`. Energy uses the
+placeholder parameters at this point: `results.csv` keeps instructions, DRAM requests and hops,
+so the final energy values are applied afterwards without rerunning anything.

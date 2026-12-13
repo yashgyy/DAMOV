@@ -18,7 +18,7 @@ this branch under `workloads/fedavg/`, identical to the guide.
 | 6 | Remote-vault penalty actually applied; correct for 64 NDP cores | Done | Ramulator test (6 runs, T1–T6) + ZSim runs at 4/32/64 cores | 2026-12-12 |
 | 7 | Run the sweep | Running (7e-2: full sweep under 68 GB) | checker C1–C5 on every batch | — |
 | 8 | Extract metrics and energy, fill in the paper | Tool done (8a passed); waiting for sweep + energy parameters | 26 checks + run on `cal` | — |
-| 9 | Kernel v2 for ALIGNAGG (vault interleaving, fold accumulator placement) | Waiting for you (9a tests, 9b A/B) | 1152 checks + 9 end-to-end; v1 tests unchanged | — |
+| 9 | Kernel v2 for ALIGNAGG (vault interleaving, fold accumulator placement) | 9a-9c done, v2 adopted; 9d sparse A/B running | 1152 checks + 9 end-to-end; v1 tests unchanged | — |
 
 The plan was renumbered on 2026-12-12: Step 2 ("verify mapping and pinning") was split into
 Step 2 (fix thread-to-core assignment in the workload) and Step 3 (Ramulator counters and
@@ -375,7 +375,7 @@ not guaranteed to run on core t.
     not reportable until the energy parameters are chosen.
 
 
-### Step 9: Kernel v2 for ALIGNAGG (Waiting for you)
+### Step 9: Kernel v2 for ALIGNAGG (In progress)
 
 - **Prepared:** 2026-12-13. Diagnosis of the fold result (16 cores, ResNet-50 K = 128): ALIGNAGG
   had 2.15× the row conflicts of client-major (400M vs 186M) and 1.8× the queueing (16.2 vs
@@ -387,8 +387,29 @@ not guaranteed to run on core t.
   results. The sweep's `fedavg` binary is untouched; `make test9` builds `fedavg_v1check` instead.
 - Tests: `test_step9.c` 1152 checks + 9 end-to-end (v2 = v1 checksums); v1 `make test` still
   passes; 4 planted bugs caught.
-- **Your run 9a (make test9):** _pending_
-- **Your run 9b/9c (A/B: MobileNetV2 K = 32, dense + fold, 4/16/64 cores):** _pending_
+- **Your run 9a (make test9):** passed (1152 checks; V2 END-TO-END v2 = v1 checksums).
+- **Your run 9b/9c (A/B, MobileNetV2 K = 32; v1 and client-major rerun as tag `v1ab` with the sweep binary):**
+
+  | cores | variant | client-major | ALIGNAGG v1 | ALIGNAGG v2 | v2 vs client-major |
+  |---|---|---|---|---|---|
+  | 4 | dense | 167.2M | 127.9M | 125.5M | 1.33x faster |
+  | 16 | dense | 37.4M | 29.4M | 28.8M | 1.30x faster |
+  | 64 | dense | 10.19M | 5.88M | 5.75M | 1.77x faster |
+  | 4 | fold2 | 326.1M | 387.9M | 341.1M | 4.6% slower (v1 19%) |
+  | 16 | fold2 | 69.7M | 94.7M | 84.4M | 21% slower (v1 36%) |
+  | 64 | fold2 | 20.6M | 23.9M | 23.8M | 15.5% slower (v1 16%) |
+
+  v2 halves fold row conflicts at 4/16 cores (14.0M -> 5.2M, 13.4M -> 7.3M); no change at 64
+  (one vault per core already). Fold diagnostic: reads/writes equal in all layouts (~14.0M /
+  13.6M); at 16 cores ALIGNAGG is 50% remote (a core owns 2 vaults, sits at 1; inherent for
+  T < 32, dense too); at 64 cores ALIGNAGG is local (0.0002 vs 0.97) but has +48% read and
+  +41% write row conflicts. Hypothesis (not proven): the read-modify-write accumulator, the
+  refill and cache write-backs all hit the core's own vault and close the open DRAM row.
+- **Decision (2026-12-13, agreed):** adopt v2 for all ALIGNAGG (`ndp_aa`) runs; report fold as
+  a measured limitation with the diagnostic above. Before rerunning: sparse A/B (9d, tags
+  `v2sp` / `v1sp`, sparse1 + sparse10, 4/16/64 cores). Rerun `ndp_aa` with `fedavg_v2` after
+  the main sweep.
+- **Your run 9d (sparse A/B):** _running_
 
 ## Environment
 

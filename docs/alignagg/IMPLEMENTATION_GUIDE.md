@@ -6397,3 +6397,30 @@ for c in 4 16 64; do for v in dense fold2; do for x in main/ndp_cm main/ndp_aa v
 ```
 
 `main/ndp_aa` is ALIGNAGG v1, `v2ab/ndp_aa` is v2.
+
+**9b-2. v1 and client-major for the same cases** (tag `v1ab`, default `fedavg` binary; same results as `main`, but available at once):
+
+```bash
+cd /DAMOV/simulator && bash scripts/alignagg_configs.sh --tag v1ab --designs ndp_cm,ndp_aa --models mobilenetv2 --clients 32 --variants dense,fold2 --cores 4,16,64
+nohup bash scripts/alignagg_run.sh config_files/v1ab/runlist.txt 6 > v1ab.log 2>&1 &
+```
+
+Compare with the 9c loop, reading `v1ab/ndp_cm v1ab/ndp_aa v2ab/ndp_aa`. Fold diagnostic (reads/writes, row conflicts split, remote):
+
+```bash
+cd /DAMOV/simulator && for c in 16 64; do for x in v1ab/ndp_cm v1ab/ndp_aa v2ab/ndp_aa; do f=zsim_stats/$x/$c/mobilenetv2_K32_fold2.ramulator.stats; printf "%-12s %3s" $x $c; for s in read_requests write_requests read_row_conflicts write_row_conflicts read_latency_ns_avg remote_vault_fraction remote_penalty_ns_avg; do printf " %s=%s" ${s%%_avg} $(awk -v k="ramulator.$s" '$1 == k {print $2; exit}' $f); done; echo; done; done
+```
+
+**9d. Sparse A/B** (v2 also changed the sparse kernel):
+
+```bash
+cd /DAMOV/simulator && bash scripts/alignagg_configs.sh --tag v2sp --designs ndp_aa --models mobilenetv2 --clients 32 --variants sparse1,sparse10 --cores 4,16,64 --fedavg /DAMOV/workloads/fedavg/fedavg_v2
+bash scripts/alignagg_configs.sh --tag v1sp --designs ndp_cm,ndp_aa --models mobilenetv2 --clients 32 --variants sparse1,sparse10 --cores 4,16,64
+nohup bash -c 'bash scripts/alignagg_run.sh config_files/v2sp/runlist.txt 6; bash scripts/alignagg_run.sh config_files/v1sp/runlist.txt 6' > sp.log 2>&1 &
+```
+
+Done when `grep -c "^done" sp.log` prints 18. Compare:
+
+```bash
+cd /DAMOV/simulator && for c in 4 16 64; do for v in sparse1 sparse10; do for x in v1sp/ndp_cm v1sp/ndp_aa v2sp/ndp_aa; do f=zsim_stats/$x/$c/mobilenetv2_K32_$v; [ -f $f.done ] || { printf "%-12s %3s %-8s not done\n" $x $c $v; continue; }; cyc=$(awk '/^===/ {if (m) l = m; m = 0} /^ *cycles:/ {if ($2 + 0 > m) m = $2 + 0} END {print (m ? m : l)}' $f.zsim.out); rc=$(awk '$1 == "ramulator.row_conflicts" {print $2; exit}' $f.ramulator.stats); q=$(awk '$1 == "ramulator.queueing_latency_ns_avg" {print $2; exit}' $f.ramulator.stats); printf "%-12s %3s %-8s cycles %12s row_conflicts %11s queue_ns %s\n" $x $c $v $cyc $rc $q; done; done; done
+```

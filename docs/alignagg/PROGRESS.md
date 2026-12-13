@@ -18,7 +18,7 @@ this branch under `workloads/fedavg/`, identical to the guide.
 | 6 | Remote-vault penalty actually applied; correct for 64 NDP cores | Done | Ramulator test (6 runs, T1–T6) + ZSim runs at 4/32/64 cores | 2026-12-12 |
 | 7 | Run the sweep | Running (7e-2: full sweep under 68 GB) | checker C1–C5 on every batch | — |
 | 8 | Extract metrics and energy, fill in the paper | Tool done (8a passed); waiting for sweep + energy parameters | 26 checks + run on `cal` | — |
-| 9 | Kernel v2 for ALIGNAGG (vault interleaving, fold accumulator placement) | 9a-9f done, v2 final; 9g rerun of ndp_aa (144 runs) | 1152 checks + 9 end-to-end; v1 tests unchanged | — |
+| 9 | Kernel v2 for ALIGNAGG (vault interleaving, fold accumulator placement) | Done (v2 final; aav2 144/144) | 1152 checks + 9 end-to-end; v1 tests unchanged | — |
 
 The plan was renumbered on 2026-12-12: Step 2 ("verify mapping and pinning") was split into
 Step 2 (fix thread-to-core assignment in the workload) and Step 3 (Ramulator counters and
@@ -460,3 +460,11 @@ not guaranteed to run on core t.
 - ~~ZSim stream prefetcher stale timing record~~ fixed in 7c (verified; `cal` host_pref cycles unchanged at 1 core, within 0.23% otherwise).
 - Without the penalty ALIGNAGG at 4 cores was 12% slower than client-major (6.79M vs 6.07M cycles); with it they are equal. Look at this at real sizes in Step 7.
 - Sparse ALIGNAGG showed 4.5% remote at the tiny size; recheck at real model sizes (Step 7).
+
+### Step 10: Final results (Done except energy)
+
+- `main` 576/576 and `aav2` 144/144 done; merged into `config_files/final/manifest.csv`;
+  results in `docs/alignagg/results/final_results.csv`. All placeholders except energy filled in
+  `docs/alignagg/PAPER_NUMBERS.md` (abstract 5.5x over 16-core host; ALIGNAGG 7.5x at 16 cores,
+  37.9x at 64; client-major 20.6x, 96.9% remote; top-k 1% 17.3x; fold memory 43x).
+- Energy: reduction 55-92% depending on parameters; waiting for verified values.

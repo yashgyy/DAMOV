@@ -18,6 +18,7 @@ this branch under `workloads/fedavg/`, identical to the guide.
 | 6 | Remote-vault penalty actually applied; correct for 64 NDP cores | Done | Ramulator test (6 runs, T1–T6) + ZSim runs at 4/32/64 cores | 2026-12-12 |
 | 7 | Run the sweep | Running (7e-2: full sweep under 68 GB) | checker C1–C5 on every batch | — |
 | 8 | Extract metrics and energy, fill in the paper | Tool done (8a passed); waiting for sweep + energy parameters | 26 checks + run on `cal` | — |
+| 9 | Kernel v2 for ALIGNAGG (vault interleaving, fold accumulator placement) | Waiting for you (9a tests, 9b A/B) | 1152 checks + 9 end-to-end; v1 tests unchanged | — |
 
 The plan was renumbered on 2026-12-12: Step 2 ("verify mapping and pinning") was split into
 Step 2 (fix thread-to-core assignment in the workload) and Step 3 (Ramulator counters and
@@ -189,6 +190,7 @@ not guaranteed to run on core t.
 | 2026-12-12 | Fix the prefetcher's stale `wbAcc.reqCycle` (use it only when the record is valid) | a bug, not a model choice: the value was uninitialised stack data; keeps DAMOV's prefetcher model otherwise unchanged |
 | 2026-12-12 | Turn off DAMOV's locality monitor (`locality.h` max_instructions = 0) | it used 15–30 GB per 1-core run; its spatial/temporal locality stats are not used here and do not affect timing |
 | 2026-12-12 | Run the sweep with a memory-budget runner (68 GB) instead of fixed job counts | your limit of 65–70 GB; run sizes range from 0.1 to 13 GB, so only a memory-aware scheduler can keep the total under a cap while using it fully |
+| 2026-12-13 | Fix the ALIGNAGG kernel as a separate binary `fedavg_v2` (compile flag), keep v1 running | the sweep is ~80% done and its host/client-major runs are unaffected; v1 vs v2 can be compared directly; no mixing of binaries inside one sweep |
 
 ### Step 5: Register the workload with DAMOV-SIM (Done)
 
@@ -371,6 +373,22 @@ not guaranteed to run on core t.
   - 1 NDP core is 2.4× slower than 1 host core (no L2/L3), so NDP gains need many cores.
   - Energy (placeholders): ALIGNAGG 5768 µJ vs CM 7445 µJ (−22%) vs host 22798 µJ at 64 cores;
     not reportable until the energy parameters are chosen.
+
+
+### Step 9: Kernel v2 for ALIGNAGG (Waiting for you)
+
+- **Prepared:** 2026-12-13. Diagnosis of the fold result (16 cores, ResNet-50 K = 128): ALIGNAGG
+  had 2.15× the row conflicts of client-major (400M vs 186M) and 1.8× the queueing (16.2 vs
+  9.0 ns); instructions +7.7%; cores balanced. Causes in the v1 ALIGNAGG kernels: (1) with
+  T < 32 a slot finished one vault before the next (only T vaults busy); (2) fold accumulator
+  in a separate array, so each step alternated between two regions of the vault.
+- `fedavg_v2` = same `fedavg.c` with `-DFEDAVG_V2`: interleaved vaults (dense/fold block by
+  block, sparse every 32 pairs) and fold accumulator stored next to its ring slots. Bit-identical
+  results. The sweep's `fedavg` binary is untouched; `make test9` builds `fedavg_v1check` instead.
+- Tests: `test_step9.c` 1152 checks + 9 end-to-end (v2 = v1 checksums); v1 `make test` still
+  passes; 4 planted bugs caught.
+- **Your run 9a (make test9):** _pending_
+- **Your run 9b/9c (A/B: MobileNetV2 K = 32, dense + fold, 4/16/64 cores):** _pending_
 
 ## Environment
 

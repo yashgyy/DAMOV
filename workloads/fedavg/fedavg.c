@@ -10,6 +10,13 @@
  *            sparse: density in percent, e.g. 1 or 10 (default 1)
  *
  * Build with -DFEDAVG_NO_MAIN to include this file in the unit tests.
+ * Build with -DFEDAVG_V2 for kernel v2 (binary fedavg_v2; changes ALIGNAGG only):
+ *   - a slot that owns several vaults (T < 32) interleaves them block by block
+ *     instead of finishing one vault before the next (all vaults stay busy);
+ *   - fold: the accumulator block sits next to the ring slots of the same index
+ *     (slot S of S + 1 in the ALIGNAGG placement), so a fold step stays in one
+ *     region of the vault instead of alternating between two.
+ * Results are bit-identical to v1.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -143,8 +150,14 @@ static void fedavg_aggregate_ex(float *w, const float *U, const float *alpha,
             size_t share = (T > P) ? (size_t)(T / P) : 1;  /* slots per unit   */
             size_t sub   = (T > P) ? (size_t)(s / P) : 0;  /* this slot's rows */
             size_t step  = (T < P) ? (size_t)T : P;
+#ifdef FEDAVG_V2
+            /* v2: rows outer, the slot's vaults inner (all of them busy when T < P). */
+            for (size_t r = sub; r < rows; r += share)
+                for (size_t p = s % P; p < P; p += step) {
+#else
             for (size_t p = s % P; p < P; p += step)
                 for (size_t r = sub; r < rows; r += share) {
+#endif
                     size_t b = r * P + p;
                     FEDAVG_ON_BLOCK(s, b);
                     agg_block(w + b * BLOCK_W, U, alpha, b, K, dp, layout);
@@ -219,10 +232,46 @@ static inline void gen_block(float *dst, size_t k, size_t b) {
  * Before the ROI the ring holds clients 0..S-1 (fedavg_place with K = S).
  * The refill writes are inside the measured region: they stand for the NIC's
  * writes of arriving data, which batch aggregation does before the ROI. */
+/* Ring slots per index and the accumulator block of index b. v1: S slots, w separate.
+ * v2 ALIGNAGG: S + 1 slots, slot S is the accumulator (next to the slots of index b). */
+static inline size_t fold_slots(size_t S, int layout) {
+#ifdef FEDAVG_V2
+    if (layout == LAYOUT_ALIGNAGG) return S + 1;
+#endif
+    (void)layout;
+    return S;
+}
+static inline float *fold_acc(float *w, float *ring, size_t b, size_t S, int layout) {
+#ifdef FEDAVG_V2
+    if (layout == LAYOUT_ALIGNAGG) return ring + align_off(b, S, S + 1);
+#endif
+    (void)ring; (void)S; (void)layout;
+    return w + b * BLOCK_W;
+}
+/* Receive path for fold (not measured): clients 0..S-1 into the ring. */
+static inline void fold_place(float *ring, size_t S, size_t nblk, size_t dp, int layout) {
+    size_t n = fold_slots(S, layout);
+    #pragma omp parallel for schedule(static)
+    for (size_t k = 0; k < S; k++)
+        for (size_t b = 0; b < nblk; b++) {
+            float *dst = ring + block_off(b, k, n, dp, layout);
+            for (size_t j = 0; j < BLOCK_W; j++) dst[j] = gen(k, b * BLOCK_W + j);
+        }
+}
+/* After the ROI (not measured): copy the result to w (v2 ALIGNAGG only). */
+static inline void fold_result(float *w, float *ring, size_t nblk, size_t S, int layout) {
+#ifdef FEDAVG_V2
+    if (layout == LAYOUT_ALIGNAGG)
+        for (size_t b = 0; b < nblk; b++)
+            memcpy(w + b * BLOCK_W, fold_acc(w, ring, b, S, layout), BLOCK_BYTES);
+#endif
+    (void)w; (void)ring; (void)nblk; (void)S; (void)layout;
+}
+
 static inline void fold_block(float *restrict w, float *restrict ring, float a,
                               size_t b, size_t k, size_t K, size_t S, size_t dp, int layout) {
-    float *src = ring + block_off(b, k % S, S, dp, layout);
-    float *dst = w + b * BLOCK_W;
+    float *src = ring + block_off(b, k % S, fold_slots(S, layout), dp, layout);
+    float *dst = fold_acc(w, ring, b, S, layout);
     for (size_t j = 0; j < BLOCK_W; j++) dst[j] += a * src[j];
     if (k + S < K) gen_block(src, k + S, b);
 }
@@ -249,8 +298,13 @@ static inline void fedavg_fold_ex(float *w, float *ring, const float *alpha,
             int s = alignagg_slot(t, T, affinity, slot_begin);
             slot_range sr = slot_blocks(s, T);
             for (size_t k = 0; k < K; k++)
+#ifdef FEDAVG_V2
+                for (size_t r = sr.r0; r < rows; r += sr.rstep)
+                    for (size_t p = sr.p0; p < P; p += sr.pstep) {
+#else
                 for (size_t p = sr.p0; p < P; p += sr.pstep)
                     for (size_t r = sr.r0; r < rows; r += sr.rstep) {
+#endif
                         size_t b = r * P + p;
                         FEDAVG_ON_BLOCK(s, b);
                         fold_block(w, ring, alpha[k], b, k, K, S, dp, layout);
@@ -389,6 +443,28 @@ static inline void fedavg_sparse_ex(float *w, const pair_t *cm, const sparse_buc
             int t = omp_get_thread_num();
             int s = alignagg_slot(t, T, affinity, slot_begin);
             size_t nu = sb->nu, step = (T < P) ? (size_t)T : nu;
+#ifdef FEDAVG_V2
+            /* v2: per client, the slot's buckets (one per vault it owns) take turns,
+             * PAIRS_PER_BLOCK pairs (one 256 B block) at a time, so all its vaults stay
+             * busy. Per index the clients are still applied in order: bit-identical. */
+            for (size_t k = 0; k < K; k++) {
+                const float a = alpha[k];
+                size_t most = 0;
+                for (size_t u = (size_t)s; u < nu; u += step)
+                    if (sb->cnt[u * K + k] > most) most = sb->cnt[u * K + k];
+                for (size_t c = 0; c < most; c += PAIRS_PER_BLOCK)
+                    for (size_t u = (size_t)s; u < nu; u += step) {
+                        size_t q0 = sb->start[u * K + k], n = sb->cnt[u * K + k];
+                        if (c >= n) continue;
+                        size_t e = (c + PAIRS_PER_BLOCK < n) ? c + PAIRS_PER_BLOCK : n;
+                        for (size_t q = q0 + c; q < q0 + e; q++) {
+                            const pair_t *pr = bucket_pair(sb, u, q);
+                            FEDAVG_ON_PAIR(s, pr->idx);
+                            w[pr->idx] += a * pr->val;
+                        }
+                    }
+            }
+#else
             for (size_t u = (size_t)s; u < nu; u += step)
                 for (size_t k = 0; k < K; k++) {
                     size_t q0 = sb->start[u * K + k], n = sb->cnt[u * K + k];
@@ -399,6 +475,7 @@ static inline void fedavg_sparse_ex(float *w, const pair_t *cm, const sparse_buc
                         w[pr->idx] += a * pr->val;
                     }
                 }
+#endif
             alignagg_slot_end(t, affinity, core_end);
         }
     }
@@ -461,8 +538,8 @@ int main(int argc, char **argv) {
         S = (size_t)param;
         if (S < 1) S = 1;
         if (S > K) S = K;
-        U = xalloc(S * dp * sizeof(float));
-        fedavg_place(U, S, nblk, dp, layout);            /* clients 0..S-1 */
+        U = xalloc(fold_slots(S, layout) * dp * sizeof(float));
+        fold_place(U, S, nblk, dp, layout);              /* clients 0..S-1 */
         footprint += S * dp * sizeof(float);
         printf("fold: S=%zu client slots\n", S);
     } else {
@@ -500,6 +577,7 @@ int main(int argc, char **argv) {
     }
 
     /* Checksum (not measured): must be identical for both layouts. */
+    if (variant == VARIANT_FOLD) fold_result(w, U, nblk, S, layout);
     double sum = 0;
     for (size_t i = 0; i < d; i++) sum += w[i];
     printf("checksum=%.6f time=%.3f ms\n", sum, (t1 - t0) * 1e3);

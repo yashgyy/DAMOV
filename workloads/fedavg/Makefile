@@ -7,6 +7,27 @@ TESTS   := test_step1 test_step2 test_step4
 fedavg: fedavg.c
 	$(CC) $(CFLAGS) -o $@ $<
 
+# Kernel v2 (Step 9): same source, -DFEDAVG_V2. Changes ALIGNAGG only.
+# v1 built under another name, so test9 never rebuilds the fedavg binary a sweep is using.
+fedavg_v1check: fedavg.c
+	$(CC) $(CFLAGS) -o $@ $<
+
+fedavg_v2: fedavg.c
+	$(CC) $(CFLAGS) -DFEDAVG_V2 -o $@ $<
+
+test_step9: test_step9.c fedavg.c
+	$(CC) $(CFLAGS) -DFEDAVG_V2 -o $@ $< -lm
+
+# v2 unit tests, then v2 against v1 on every variant (checksums must be equal).
+test9: fedavg_v1check fedavg_v2 test_step9
+	./test_step9
+	@for args in "4 1 1000000 8 0 0" "16 1 1000000 8 0 0" "64 1 1000000 8 0 0" \
+	            "4 1 1000000 8 0 1 2" "16 1 1000000 8 0 1 3" "64 1 1000000 8 0 1 2" \
+	            "4 1 1000000 8 0 2 1" "16 1 1000000 8 0 2 10" "64 1 1000000 8 0 2 10"; do \
+	   A=$$(./fedavg_v1check $$args | grep -o 'checksum=[0-9.]*'); B=$$(./fedavg_v2 $$args | grep -o 'checksum=[0-9.]*'); \
+	   [ -n "$$A" ] && [ "$$A" = "$$B" ] || { echo "V2 END-TO-END: '$$args' v1 $$A v2 $$B"; exit 1; }; done; \
+	 echo "V2 END-TO-END: v2 checksums equal v1 (dense, fold, sparse; 4/16/64 threads)"
+
 test_%: test_%.c fedavg.c
 	$(CC) $(CFLAGS) -o $@ $< -lm
 
@@ -31,6 +52,6 @@ test: fedavg $(TESTS)
 	 echo "END-TO-END: sparse checksums match (1% and 10%)"
 
 clean:
-	rm -f fedavg $(TESTS) out_cm.txt out_aa.txt
+	rm -f fedavg fedavg_v2 fedavg_v1check test_step9 $(TESTS) out_cm.txt out_aa.txt
 
-.PHONY: test clean
+.PHONY: test test9 clean

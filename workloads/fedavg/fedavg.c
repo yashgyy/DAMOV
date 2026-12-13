@@ -16,7 +16,7 @@
  *   - fold: the accumulator block sits next to the ring slots of the same index
  *     (slot S of S + 1 in the ALIGNAGG placement), so a fold step stays in one
  *     region of the vault instead of alternating between two.
- * Results are bit-identical to v1.
+ * Sparse top-k is the same in v1 and v2. Results are bit-identical to v1.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -443,28 +443,7 @@ static inline void fedavg_sparse_ex(float *w, const pair_t *cm, const sparse_buc
             int t = omp_get_thread_num();
             int s = alignagg_slot(t, T, affinity, slot_begin);
             size_t nu = sb->nu, step = (T < P) ? (size_t)T : nu;
-#ifdef FEDAVG_V2
-            /* v2: per client, the slot's buckets (one per vault it owns) take turns,
-             * PAIRS_PER_BLOCK pairs (one 256 B block) at a time, so all its vaults stay
-             * busy. Per index the clients are still applied in order: bit-identical. */
-            for (size_t k = 0; k < K; k++) {
-                const float a = alpha[k];
-                size_t most = 0;
-                for (size_t u = (size_t)s; u < nu; u += step)
-                    if (sb->cnt[u * K + k] > most) most = sb->cnt[u * K + k];
-                for (size_t c = 0; c < most; c += PAIRS_PER_BLOCK)
-                    for (size_t u = (size_t)s; u < nu; u += step) {
-                        size_t q0 = sb->start[u * K + k], n = sb->cnt[u * K + k];
-                        if (c >= n) continue;
-                        size_t e = (c + PAIRS_PER_BLOCK < n) ? c + PAIRS_PER_BLOCK : n;
-                        for (size_t q = q0 + c; q < q0 + e; q++) {
-                            const pair_t *pr = bucket_pair(sb, u, q);
-                            FEDAVG_ON_PAIR(s, pr->idx);
-                            w[pr->idx] += a * pr->val;
-                        }
-                    }
-            }
-#else
+            /* Sparse is the same in v1 and v2 (9d A/B: interleaving the buckets gave no gain). */
             for (size_t u = (size_t)s; u < nu; u += step)
                 for (size_t k = 0; k < K; k++) {
                     size_t q0 = sb->start[u * K + k], n = sb->cnt[u * K + k];
@@ -475,7 +454,6 @@ static inline void fedavg_sparse_ex(float *w, const pair_t *cm, const sparse_buc
                         w[pr->idx] += a * pr->val;
                     }
                 }
-#endif
             alignagg_slot_end(t, affinity, core_end);
         }
     }

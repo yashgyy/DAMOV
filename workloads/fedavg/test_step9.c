@@ -206,7 +206,7 @@ static void test_fold_placement(void) {
     CHECK(bad_cm == 0, "%zu client-major accumulator blocks moved", bad_cm);
 }
 
-/* T4 sparse v2: bit-identical to client-major, owner, every pair once, buckets interleaved. */
+/* T4 sparse v2: bit-identical to client-major, owner, every pair once. */
 static void check_sparse(size_t d, size_t K, double density, int T, int shuffle) {
     float *alpha = malloc(K * sizeof(float));
     make_alpha(alpha, K);
@@ -230,21 +230,9 @@ static void check_sparse(size_t d, size_t K, double density, int T, int shuffle)
         applied += (size_t)g_count[i];
         if (g_count[i] && g_owner[i] != owner_of_block(i / BLOCK_W, T)) wrong_owner++;
     }
-    /* interleaving: a slot's first pairs come from different vaults (dense data, T < P) */
-    int bad_order = 0;
-    if (density >= 100 && T < P)
-        for (int s = 0; s < T; s++) {
-            int n = vaults_of_slot(s, T), seen[P] = {0}, nv = 0;
-            for (int i = 0; i < g_seqn[s]; i++) {
-                int v = (int)((g_seq[s][i] / BLOCK_W) % P);
-                if (!seen[v]++) nv++;
-            }
-            if (g_seqn[s] == SEQ_N && nv < (n < 2 ? n : 2)) bad_order++;
-        }
     CHECK(applied == K * g.m, "sparse v2 T=%d: %zu pairs applied, expected %zu", T, applied, K * g.m);
     CHECK(wrong_owner == 0 && !g_owner_bad, "sparse v2 T=%d: %zu indices on the wrong slot", T, wrong_owner);
     CHECK(memcmp(w0, w1, d * sizeof(float)) == 0, "sparse v2 d=%zu K=%zu %.0f%% T=%d: differs", d, K, density, T);
-    CHECK(bad_order == 0, "sparse v2 T=%d: %d slots stay in one vault", T, bad_order);
     CHECK(affinity_ok(slot_begin, core_end, T, NULL), "sparse v2 T=%d: affinity BROKEN", T);
     free(w0); free(w1); free(alpha); sparse_free(&sb);
 }

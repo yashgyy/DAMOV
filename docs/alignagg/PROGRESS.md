@@ -341,6 +341,17 @@ not guaranteed to run on core t.
     handover checked here with a fake ZSim. Also corrected the guide: stop only the runner's main
     process (`pkill -o -f`), since plain `pkill -f` also kills the helpers that write `.done`.
 - **Your run 7f (2026-12-12): PASSED.** New runner adopted all 16 running simulations (charged 56 GB) and started 4 more (20 running, charged 66 GB of 68); available 71 GB, load 28 on 96 CPUs; 5 done, no failures. Memory budget is now the limit while the big runs go; more run at once when the small configs come.
+- **Partial metrics on `main` (2026-12-13, 133 of 576 runs), ResNet-50 K = 128:**
+  - Dense: ALIGNAGG 64 cores 154.4M cycles vs client-major 294.9M (1.91×), host 871.2M (5.64×),
+    host+prefetcher 1103.1M (7.1×); 40.3× over 1-core host. Remote 0.0008 vs 0.969. 16 cores:
+    833M vs 1068M (1.28×), remote 0.500; 4 cores 3640M vs 5342M (1.47×).
+  - Fold2: ALIGNAGG is **slower** than client-major at 4/16/64 cores (11.63G vs 9.69G, 2.84G vs
+    2.05G, 716M vs 642M) despite remote ≈ 0. To be explained before reporting (diagnostics asked:
+    instructions, per-core imbalance, Ramulator row hits/conflicts, latencies).
+  - Host+prefetcher slower than host at 16/64 cores (dense 1435M vs 1054M, 1103M vs 871M).
+  - Bug found: `words_moved` printed as 2147483647 (the container's mawk clamps `%d` at 2³¹−1);
+    fixed to `%.0f` in `alignagg_metrics.sh`; new test T9 (29 checks). Energy was not affected
+    (computed in floating point).
 
 ### Step 8: Metrics and energy (Waiting for you)
 

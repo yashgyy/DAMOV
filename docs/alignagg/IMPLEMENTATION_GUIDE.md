@@ -5144,13 +5144,13 @@ END {
         earr = bits * ea
         sp = (ok[i] && (key in base)) ? base[key] / t[i] : ""
         if (!ok[i]) missing++
-        printf "%s,%s,%s,%s,%s,%s,%s,%s,%s,%d,%d,%s,%s,%.0f,%.3f,%.3f,%.3f,%.3f\n",
+        printf "%s,%s,%s,%s,%s,%s,%s,%s,%s,%.0f,%.0f,%s,%s,%.0f,%.3f,%.3f,%.3f,%.3f\n",
             design[i], cores[i], model[i], K[i], variant[i],
             ok[i] ? cyc[i] : "", ok[i] ? sprintf("%.6f", t[i]) : "", sp == "" ? "" : sprintf("%.4f", sp),
             ins[i] == "-" ? "" : ins[i], reqs, words,
             frac[i] == "-" ? "" : frac[i], pen[i] == "-" ? "" : pen[i], hops,
             ecore / 1e6, earr / 1e6, emove / 1e6, (ecore + earr + emove) / 1e6 > out
-        printf "%-9s %5s %-24s %12s %10s %8s %12d %7s %10.1f\n", design[i], cores[i],
+        printf "%-9s %5s %-24s %12s %10s %8s %12.0f %7s %10.1f\n", design[i], cores[i],
             model[i] "_K" K[i] "_" variant[i], ok[i] ? cyc[i] : "-", ok[i] ? sprintf("%.3f", t[i]) : "-",
             sp == "" ? "-" : sprintf("%.2f", sp), words, frac[i] == "-" ? "-" : sprintf("%.4f", frac[i]),
             (ecore + earr + emove) / 1e6
@@ -5294,12 +5294,19 @@ out=$(bash "$MET" "$M" "$TMP" 2>&1); rc=$?
 CHECK $([ "$rc" = 1 ] && echo "$out" | grep -q "1 without results"; echo $?) "missing run not reported (rc $rc)"
 CHECK $([ -z "$(col ndp_aa 4 dense speedup)" ]; echo $?) "missing run should have no speedup"
 
+
+echo "T9 counts above 2^31 are not cut off (real runs move billions of words)"
+ram_stats "$(st host_pref 4 sparse1)" 200000000 100000000      # 3e8 requests -> 4.8e9 words
+out=$(bash "$MET" "$M" "$TMP" 2>&1)
+CHECK $([ "$(col host_pref 4 sparse1 words_moved)" = 4800000000 ]; echo $?) "words $(col host_pref 4 sparse1 words_moved), expected 4800000000"
+CHECK $([ "$(col host_pref 4 sparse1 dram_reqs)" = 300000000 ]; echo $?) "dram_reqs $(col host_pref 4 sparse1 dram_reqs), expected 300000000"
+CHECK $(echo "$out" | grep "^host_pref .* 4 tiny_K8_sparse1 " | grep -q " 4800000000 "; echo $?) "printed table cuts off words_moved"
 echo
 echo "$PASS checks passed, $FAIL failed"
 if [ "$FAIL" = 0 ]; then echo "STEP 8 METRICS TESTS PASSED"; exit 0; else echo "STEP 8 METRICS TESTS FAILED"; exit 1; fi
 ```
 
-### Step 8 unit tests (26 checks)
+### Step 8 unit tests (29 checks)
 
 | Test | What it checks |
 |---|---|
@@ -5311,6 +5318,7 @@ if [ "$FAIL" = 0 ]; then echo "STEP 8 METRICS TESTS PASSED"; exit 0; else echo "
 | T6 | every energy term against a hand calculation; a parameter from the environment is used |
 | T7 | remote fraction and penalty copied; empty for host |
 | T8 | a run without results is reported (exit code 1) and gets no speedup |
+| T9 | counts above 2³¹ (4.8·10⁹ words) are printed in full, in the CSV and the table |
 
 **Checked in the cloud session:** 26/26. Planted bugs, each caught: first dump used (9 failures),
 cycles summed over cores (3), NDP words counted from all requests (2), speedup against `host_pref`
@@ -5331,3 +5339,49 @@ bash scripts/alignagg_metrics.sh config_files/cal/manifest.csv && head -3 config
 Pass conditions: `STEP 8 METRICS TESTS PASSED`; for `cal`: `16 runs, 0 without results`, cycles of
 the 1-core runs equal to those from 7a (host 59157307, ndp_aa 146738834), host 1-core speedup 1.00,
 host rows with an empty remote fraction.
+
+### 8b. Fix found on the partial `main` results: large counts cut off at 2³¹ − 1
+
+On the partial results (2026-12-13), `words_moved` showed `2147483647` for every large run. The
+container's `mawk` prints `%d` values above 2³¹ − 1 as 2147483647. Energy was not affected (it is
+computed in floating point); only the printed `dram_reqs` and `words_moved` were. Fix: print them
+with `%.0f`.
+
+**Edit `simulator/scripts/alignagg_metrics.sh`** (2 lines).
+
+Find:
+
+```awk
+        printf "%s,%s,%s,%s,%s,%s,%s,%s,%s,%d,%d,%s,%s,%.0f,%.3f,%.3f,%.3f,%.3f\n",
+```
+
+Replace with:
+
+```awk
+        printf "%s,%s,%s,%s,%s,%s,%s,%s,%s,%.0f,%.0f,%s,%s,%.0f,%.3f,%.3f,%.3f,%.3f\n",
+```
+
+Find:
+
+```awk
+        printf "%-9s %5s %-24s %12s %10s %8s %12d %7s %10.1f\n", design[i], cores[i],
+```
+
+Replace with:
+
+```awk
+        printf "%-9s %5s %-24s %12s %10s %8s %12.0f %7s %10.1f\n", design[i], cores[i],
+```
+
+**Edit `simulator/tests/alignagg/test_step8_metrics.sh`**: new test T9 (full file above). The
+awk here does not clamp, so T9 can only show the bug on your container; it passes here with and
+without the fix.
+
+#### Run (inside the container; safe while the sweep runs)
+
+```bash
+cd /DAMOV/simulator && bash tests/alignagg/test_step8_metrics.sh | tail -n 3
+```
+
+Expect `29 checks passed, 0 failed`.
+

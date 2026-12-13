@@ -96,13 +96,13 @@ END {
         earr = bits * ea
         sp = (ok[i] && (key in base)) ? base[key] / t[i] : ""
         if (!ok[i]) missing++
-        printf "%s,%s,%s,%s,%s,%s,%s,%s,%s,%d,%d,%s,%s,%.0f,%.3f,%.3f,%.3f,%.3f\n",
+        printf "%s,%s,%s,%s,%s,%s,%s,%s,%s,%.0f,%.0f,%s,%s,%.0f,%.3f,%.3f,%.3f,%.3f\n",
             design[i], cores[i], model[i], K[i], variant[i],
             ok[i] ? cyc[i] : "", ok[i] ? sprintf("%.6f", t[i]) : "", sp == "" ? "" : sprintf("%.4f", sp),
             ins[i] == "-" ? "" : ins[i], reqs, words,
             frac[i] == "-" ? "" : frac[i], pen[i] == "-" ? "" : pen[i], hops,
             ecore / 1e6, earr / 1e6, emove / 1e6, (ecore + earr + emove) / 1e6 > out
-        printf "%-9s %5s %-24s %12s %10s %8s %12d %7s %10.1f\n", design[i], cores[i],
+        printf "%-9s %5s %-24s %12s %10s %8s %12.0f %7s %10.1f\n", design[i], cores[i],
             model[i] "_K" K[i] "_" variant[i], ok[i] ? cyc[i] : "-", ok[i] ? sprintf("%.3f", t[i]) : "-",
             sp == "" ? "-" : sprintf("%.2f", sp), words, frac[i] == "-" ? "-" : sprintf("%.4f", frac[i]),
             (ecore + earr + emove) / 1e6

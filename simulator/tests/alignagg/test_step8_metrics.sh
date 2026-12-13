@@ -128,6 +128,13 @@ out=$(bash "$MET" "$M" "$TMP" 2>&1); rc=$?
 CHECK $([ "$rc" = 1 ] && echo "$out" | grep -q "1 without results"; echo $?) "missing run not reported (rc $rc)"
 CHECK $([ -z "$(col ndp_aa 4 dense speedup)" ]; echo $?) "missing run should have no speedup"
 
+
+echo "T9 counts above 2^31 are not cut off (real runs move billions of words)"
+ram_stats "$(st host_pref 4 sparse1)" 200000000 100000000      # 3e8 requests -> 4.8e9 words
+out=$(bash "$MET" "$M" "$TMP" 2>&1)
+CHECK $([ "$(col host_pref 4 sparse1 words_moved)" = 4800000000 ]; echo $?) "words $(col host_pref 4 sparse1 words_moved), expected 4800000000"
+CHECK $([ "$(col host_pref 4 sparse1 dram_reqs)" = 300000000 ]; echo $?) "dram_reqs $(col host_pref 4 sparse1 dram_reqs), expected 300000000"
+CHECK $(echo "$out" | grep "^host_pref .* 4 tiny_K8_sparse1 " | grep -q " 4800000000 "; echo $?) "printed table cuts off words_moved"
 echo
 echo "$PASS checks passed, $FAIL failed"
 if [ "$FAIL" = 0 ]; then echo "STEP 8 METRICS TESTS PASSED"; exit 0; else echo "STEP 8 METRICS TESTS FAILED"; exit 1; fi

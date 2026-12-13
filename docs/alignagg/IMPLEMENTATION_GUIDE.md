@@ -6424,3 +6424,49 @@ Done when `grep -c "^done" sp.log` prints 18. Compare:
 ```bash
 cd /DAMOV/simulator && for c in 4 16 64; do for v in sparse1 sparse10; do for x in v1sp/ndp_cm v1sp/ndp_aa v2sp/ndp_aa; do f=zsim_stats/$x/$c/mobilenetv2_K32_$v; [ -f $f.done ] || { printf "%-12s %3s %-8s not done\n" $x $c $v; continue; }; cyc=$(awk '/^===/ {if (m) l = m; m = 0} /^ *cycles:/ {if ($2 + 0 > m) m = $2 + 0} END {print (m ? m : l)}' $f.zsim.out); rc=$(awk '$1 == "ramulator.row_conflicts" {print $2; exit}' $f.ramulator.stats); q=$(awk '$1 == "ramulator.queueing_latency_ns_avg" {print $2; exit}' $f.ramulator.stats); printf "%-12s %3s %-8s cycles %12s row_conflicts %11s queue_ns %s\n" $x $c $v $cyc $rc $q; done; done; done
 ```
+
+**9e. Sparse diagnostic and v2 change.** The 9d A/B showed bucket interleaving gave no gain, so it was removed from v2. Diagnostic (instructions, core balance, remote):
+
+```bash
+cd /DAMOV/simulator && for c in 4 64; do for v in sparse1 sparse10; do for x in v1sp/ndp_cm v1sp/ndp_aa; do f=zsim_stats/$x/$c/mobilenetv2_K32_$v; r=$(awk '/^===/ {if (n) L = s " " mx " " mn; s = 0; mx = 0; mn = 0; n = 0} /^ *instrs:/ {s += $2} /^ *cycles:/ {c = $2 + 0; if (c > mx) mx = c; if (c > 0 && (mn == 0 || c < mn)) mn = c; n++} END {print (n ? s " " mx " " mn : L)}' $f.zsim.out); set -- $r; rf=$(awk '$1 == "ramulator.remote_vault_fraction" {print $2; exit}' $f.ramulator.stats); rq=$(awk '$1 == "ramulator.read_requests" {print $2; exit}' $f.ramulator.stats); printf "%-12s %3s %-8s instrs %12s core_cycles max %11s min %11s remote %s reads %s\n" $x $c $v $1 $2 $3 $rf $rq; done; done; done
+```
+
+ALIGNAGG ran 2x the instructions with balanced cores: `bucket_pair()` per pair.
+
+**9f. Sparse pointer walk (v2).** In `fedavg_sparse_ex`, ALIGNAGG branch, the per-client loop becomes:
+
+```c
+                    size_t q0 = sb->start[u * K + k], n = sb->cnt[u * K + k];
+                    const float a = alpha[k];
+#ifdef FEDAVG_V2
+                    /* v2: one address computation per 256 B block (32 pairs), then a plain
+                     * pointer walk; v1 computed every pair's address (2x the instructions,
+                     * 9e-1). Same pairs, same order: bit-identical. */
+                    size_t q = q0, e = q0 + n;
+                    while (q < e) {
+                        size_t stop = (q / PAIRS_PER_BLOCK + 1) * PAIRS_PER_BLOCK;
+                        if (stop > e) stop = e;
+                        const pair_t *pr = bucket_pair(sb, u, q), *end = pr + (stop - q);
+                        for (; pr < end; pr++) {
+                            FEDAVG_ON_PAIR(s, pr->idx);
+                            w[pr->idx] += a * pr->val;
+                        }
+                        q = stop;
+                    }
+#else
+                    for (size_t q = q0; q < q0 + n; q++) {
+                        const pair_t *pr = bucket_pair(sb, u, q);
+                        FEDAVG_ON_PAIR(s, pr->idx);
+                        w[pr->idx] += a * pr->val;
+                    }
+#endif
+```
+
+Test: `cd /DAMOV/workloads/fedavg && make test9` (1116 checks). A/B:
+
+```bash
+cd /DAMOV/simulator && bash scripts/alignagg_configs.sh --tag v2sp2 --designs ndp_aa --models mobilenetv2 --clients 32 --variants sparse1,sparse10 --cores 4,16,64 --fedavg /DAMOV/workloads/fedavg/fedavg_v2
+nohup bash scripts/alignagg_run.sh config_files/v2sp2/runlist.txt 6 > v2sp2.log 2>&1 &
+```
+
+Compare with the 9d loop, reading `v1sp/ndp_cm v1sp/ndp_aa v2sp2/ndp_aa`.

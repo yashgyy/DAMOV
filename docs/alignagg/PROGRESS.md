@@ -18,7 +18,7 @@ this branch under `workloads/fedavg/`, identical to the guide.
 | 6 | Remote-vault penalty actually applied; correct for 64 NDP cores | Done | Ramulator test (6 runs, T1–T6) + ZSim runs at 4/32/64 cores | 2026-12-12 |
 | 7 | Run the sweep | Running (7e-2: full sweep under 68 GB) | checker C1–C5 on every batch | — |
 | 8 | Extract metrics and energy, fill in the paper | Tool done (8a passed); waiting for sweep + energy parameters | 26 checks + run on `cal` | — |
-| 9 | Kernel v2 for ALIGNAGG (vault interleaving, fold accumulator placement) | 9a-9c done, v2 adopted; 9d sparse A/B running | 1152 checks + 9 end-to-end; v1 tests unchanged | — |
+| 9 | Kernel v2 for ALIGNAGG (vault interleaving, fold accumulator placement) | 9a-9e done, v2 adopted; 9f sparse fix: A/B pending | 1152 checks + 9 end-to-end; v1 tests unchanged | — |
 
 The plan was renumbered on 2026-12-12: Step 2 ("verify mapping and pinning") was split into
 Step 2 (fix thread-to-core assignment in the workload) and Step 3 (Ramulator counters and
@@ -409,7 +409,20 @@ not guaranteed to run on core t.
   a measured limitation with the diagnostic above. Before rerunning: sparse A/B (9d, tags
   `v2sp` / `v1sp`, sparse1 + sparse10, 4/16/64 cores). Rerun `ndp_aa` with `fedavg_v2` after
   the main sweep.
-- **Your run 9d (sparse A/B):** _running_
+- **Your run 9d (sparse A/B, MobileNetV2 K = 32, cycles):** v2 bucket interleaving 0-6% slower than
+  v1 (e.g. 64 cores sparse10 10.95M vs 10.49M). ALIGNAGG sparse (v1) slower than client-major:
+  4 cores 1.92x (sparse1) / 1.55x (sparse10), 16 cores 1.69x / 1.31x, 64 cores 1.54x / 1.05x,
+  although its DRAM queueing is lower (e.g. 2.4 vs 6.9 ns).
+- **9e:** bucket interleaving removed from v2 (sparse loop order as in v1); 1116 checks.
+- **Your run 9e-1 (sparse diagnostic):** ALIGNAGG ran about 2x the instructions (4 cores: 22.0M vs
+  11.2M sparse1, 217M vs 105M sparse10); cores balanced (max ~ min core cycles); local at 64 cores
+  (0.0042 / 0.0006 remote). Cause: `bucket_pair()` computed every pair's address.
+- **9f:** v2 sparse computes the address once per 256 B block (32 pairs) and walks a pointer.
+  Bit-identical; 1116 checks; planted off-by-one caught (64 failures). Native instruction count
+  (callgrind, 1 thread, d = 350487, K = 32, sparse10, kernel only): client-major 10.09M,
+  ALIGNAGG v1 21.32M, ALIGNAGG v2 10.94M.
+- **Your run 9f (A/B, tag `v2sp2`):** _pending_
+- **Plan:** after the main sweep, rerun all `ndp_aa` runs (dense, fold, sparse) with `fedavg_v2`.
 
 ## Environment
 

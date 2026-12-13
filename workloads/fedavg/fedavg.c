@@ -16,7 +16,8 @@
  *   - fold: the accumulator block sits next to the ring slots of the same index
  *     (slot S of S + 1 in the ALIGNAGG placement), so a fold step stays in one
  *     region of the vault instead of alternating between two.
- * Sparse top-k is the same in v1 and v2. Results are bit-identical to v1.
+ *   - sparse: one address computation per 256 B block of pairs (v1: per pair).
+ * Results are bit-identical to v1.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -443,16 +444,33 @@ static inline void fedavg_sparse_ex(float *w, const pair_t *cm, const sparse_buc
             int t = omp_get_thread_num();
             int s = alignagg_slot(t, T, affinity, slot_begin);
             size_t nu = sb->nu, step = (T < P) ? (size_t)T : nu;
-            /* Sparse is the same in v1 and v2 (9d A/B: interleaving the buckets gave no gain). */
+            /* Buckets in order (9d A/B: interleaving them gave no gain). */
             for (size_t u = (size_t)s; u < nu; u += step)
                 for (size_t k = 0; k < K; k++) {
                     size_t q0 = sb->start[u * K + k], n = sb->cnt[u * K + k];
                     const float a = alpha[k];
+#ifdef FEDAVG_V2
+                    /* v2: one address computation per 256 B block (32 pairs), then a plain
+                     * pointer walk; v1 computed every pair's address (2x the instructions,
+                     * 9e-1). Same pairs, same order: bit-identical. */
+                    size_t q = q0, e = q0 + n;
+                    while (q < e) {
+                        size_t stop = (q / PAIRS_PER_BLOCK + 1) * PAIRS_PER_BLOCK;
+                        if (stop > e) stop = e;
+                        const pair_t *pr = bucket_pair(sb, u, q), *end = pr + (stop - q);
+                        for (; pr < end; pr++) {
+                            FEDAVG_ON_PAIR(s, pr->idx);
+                            w[pr->idx] += a * pr->val;
+                        }
+                        q = stop;
+                    }
+#else
                     for (size_t q = q0; q < q0 + n; q++) {
                         const pair_t *pr = bucket_pair(sb, u, q);
                         FEDAVG_ON_PAIR(s, pr->idx);
                         w[pr->idx] += a * pr->val;
                     }
+#endif
                 }
             alignagg_slot_end(t, affinity, core_end);
         }

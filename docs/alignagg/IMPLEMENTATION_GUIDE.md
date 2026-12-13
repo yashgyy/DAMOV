@@ -6470,3 +6470,16 @@ nohup bash scripts/alignagg_run.sh config_files/v2sp2/runlist.txt 6 > v2sp2.log 
 ```
 
 Compare with the 9d loop, reading `v1sp/ndp_cm v1sp/ndp_aa v2sp2/ndp_aa`.
+
+**9g. Rerun every ALIGNAGG run with `fedavg_v2`** (tag `aav2`, 144 runs, same models/K/variants/cores as `main`):
+
+```bash
+cd /DAMOV/simulator && bash scripts/alignagg_configs.sh --tag aav2 --designs ndp_aa --fedavg /DAMOV/workloads/fedavg/fedavg_v2
+bash scripts/alignagg_split.sh config_files/aav2/manifest.csv
+grep -h "command = " config_files/aav2/ndp_aa/*/*.cfg | grep -vc "fedavg_v2 "
+nohup bash scripts/alignagg_run_budget.sh config_files/aav2/manifest.csv 45 > aav2.log 2>&1 &
+```
+
+The `grep -vc` must print 0. Budget 45 GB while the last `main` runs finish (the runner charges only
+its own manifest); 68 GB is fine once `main` is done. Results for the paper: `ndp_aa` from `aav2`,
+the other designs from `main`.

@@ -18,7 +18,7 @@ this branch under `workloads/fedavg/`, identical to the guide.
 | 6 | Remote-vault penalty actually applied; correct for 64 NDP cores | Done | Ramulator test (6 runs, T1–T6) + ZSim runs at 4/32/64 cores | 2026-12-12 |
 | 7 | Run the sweep | Running (7e-2: full sweep under 68 GB) | checker C1–C5 on every batch | — |
 | 8 | Extract metrics and energy, fill in the paper | Tool done (8a passed); waiting for sweep + energy parameters | 26 checks + run on `cal` | — |
-| 9 | Kernel v2 for ALIGNAGG (vault interleaving, fold accumulator placement) | 9a-9e done, v2 adopted; 9f sparse fix: A/B pending | 1152 checks + 9 end-to-end; v1 tests unchanged | — |
+| 9 | Kernel v2 for ALIGNAGG (vault interleaving, fold accumulator placement) | 9a-9f done, v2 final; 9g rerun of ndp_aa (144 runs) | 1152 checks + 9 end-to-end; v1 tests unchanged | — |
 
 The plan was renumbered on 2026-12-12: Step 2 ("verify mapping and pinning") was split into
 Step 2 (fix thread-to-core assignment in the workload) and Step 3 (Ramulator counters and
@@ -421,7 +421,21 @@ not guaranteed to run on core t.
   Bit-identical; 1116 checks; planted off-by-one caught (64 failures). Native instruction count
   (callgrind, 1 thread, d = 350487, K = 32, sparse10, kernel only): client-major 10.09M,
   ALIGNAGG v1 21.32M, ALIGNAGG v2 10.94M.
-- **Your run 9f (A/B, tag `v2sp2`):** _pending_
+- **Your run 9f (A/B, tag `v2sp2`, MobileNetV2 K = 32, cycles):**
+
+  | cores | variant | client-major | ALIGNAGG v1 | ALIGNAGG v2 | v2 vs client-major |
+  |---|---|---|---|---|---|
+  | 4 | sparse1 | 14.01M | 26.95M | 14.98M | 7% slower |
+  | 4 | sparse10 | 99.6M | 154.2M | 111.4M | 12% slower |
+  | 16 | sparse1 | 3.77M | 6.36M | 3.63M | 1.04x faster |
+  | 16 | sparse10 | 28.3M | 37.0M | 27.3M | 1.04x faster |
+  | 64 | sparse1 | 1.160M | 1.789M | 1.230M | 6% slower |
+  | 64 | sparse10 | 9.95M | 10.49M | 7.78M | 1.28x faster |
+
+  v2 is 26-44% faster than v1 everywhere. With fewer instructions the cores now wait on memory
+  (queueing up, e.g. 64 cores sparse10 38.3 ns). Sparse 1% is close to parity; ALIGNAGG gains
+  with density and core count. Decision: keep the v2 sparse kernel.
+- **Next (9g):** rerun all 144 `ndp_aa` runs with `fedavg_v2` (tag `aav2`, budget runner).
 - **Plan:** after the main sweep, rerun all `ndp_aa` runs (dense, fold, sparse) with `fedavg_v2`.
 
 ## Environment

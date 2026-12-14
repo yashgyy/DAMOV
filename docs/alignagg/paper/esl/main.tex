@@ -224,7 +224,7 @@ Table~\ref{tab:ablation} isolates the traversal rules of Section~II for MobileNe
 
 \begin{table}[t]
 \centering
-\caption{Traversal Order: Cycles ($10^6$), MobileNetV2, $K=32$ (CM: Client-Major; v1: Layout Only, From Separate A/B Runs)}
+\caption{Traversal Order: Cycles ($10^6$), MobileNetV2, $K=32$ (CM: Client-Major; v1: Layout Only)}
 \label{tab:ablation}
 \footnotesize
 \setlength{\tabcolsep}{4pt}
@@ -232,10 +232,8 @@ Table~\ref{tab:ablation} isolates the traversal rules of Section~II for MobileNe
 \toprule
 Update, cores & CM & \name{} v1 & \name{} & vs.\ CM \\
 \midrule
-% TODO: v1 column is from the separate A/B runs (tags v1ab, v2sp2); replace it with the
-% v1 ndp_aa runs of the main sweep (config_files/main) so that all columns come from one sweep.
 Dense, 4      & 163.6 & 127.9 & 125.5 & 1.30$\times$ \\
-Dense, 64     & 10.16 & 5.88  & 5.87  & 1.73$\times$ \\
+Dense, 64     & 10.16 & 5.74  & 5.87  & 1.73$\times$ \\
 Fold, 4       & 267.1 & 387.9 & 340.8 & 0.78$\times$ \\
 Fold, 16      & 69.9  & 94.7  & 84.4  & 0.83$\times$ \\
 Top-$k$ 1\%, 64  & 1.15 & 1.79 & 1.23 & 0.93$\times$ \\

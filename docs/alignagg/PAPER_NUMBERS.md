@@ -53,11 +53,11 @@ The y axis must reach about 40 (log scale recommended). pgfplots:
 | fold (S = 2) | 4.62 | 31.08 | 7.96 | 28.23 |
 
 - ALIGNAGG vs client-major NDP at 64 cores, dense: 1.22x-2.08x (all models, K).
-- Fold: client-major is 6-13% faster at 64 cores (in-vault row conflicts); the paper claims only
+- Fold: client-major is 6-15% faster at 64 cores (up to 28% at 4 cores) (in-vault row conflicts); the paper claims only
   the memory saving for fold, which holds (43x).
 - Below 32 cores a core owns several vaults: ALIGNAGG is 87.5% remote at 4 cores and 50% at 16;
   at 4 cores NDP (1.73x) is behind the host (3.54x).
-- 1 NDP core is 0.41x of 1 host core (simple in-order-class core, L1 only).
+- 1 NDP core is 0.41x of 1 host core (same OOO core, L1 only: no L2/L3).
 
 ## Energy (DAMOV energy model)
 

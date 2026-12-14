@@ -477,3 +477,12 @@ not guaranteed to run on core t.
   dense: 35.3% below the 16-core host, 8.2% below client-major. Dense 32.6-35.8%. Outlier:
   MobileNetV2 sparse 1% uses 2.5-4.9x the host energy (host L3 captures the reuse). [Y%] = 35%.
   All paper placeholders filled (`PAPER_NUMBERS.md`).
+
+### Review response (ESL letter)
+
+- **Repeats (tags rep1_cm/rep1_aa/rep2_cm/rep2_aa, MobileNetV2 K = 32, 4/64 cores, dense/fold2/sparse1):**
+  3 runs each (main + 2 repeats), `docs/alignagg/results/repeats.csv`. ALIGNAGG varies <= 1.4%,
+  client-major <= 3.4%, except client-major fold at 4 cores: main sweep 267.1M vs 326.9M / 327.1M
+  (and the pilot's 326.1M), so the main-sweep run is an 18% fast outlier. Table III now uses medians;
+  "fold up to 28% slower at 4 cores" removed (was the outlier).
+- **Host on HMC (tag hosthmc, 72 runs, host/host_pref, 4/16/64 cores, K = 32):** running.

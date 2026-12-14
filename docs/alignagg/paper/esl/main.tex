@@ -103,7 +103,7 @@ With top-$k$ sparsification~\cite{sparsecomm} an update is a list of (index, val
 \section{Evaluation Methodology}
 We use DAMOV-SIM~\cite{damov}, built on ZSim~\cite{zsim} and Ramulator~\cite{ramulator}, with its host and NDP configurations (Table~\ref{tab:config}). The simulator has no network model, so updates are written into memory before the measured region, except for fold-on-arrival, where the writes of arriving updates are measured; the placement itself only changes destination addresses. DAMOV-SIM charges no cost for accessing another unit, so we add a latency penalty for every remote access, proportional to its hops on the logic-layer network (4.8\,ns per hop for reads, 4.0\,ns for writes; 18.5\,ns on average for the client-major layout). We estimate energy with DAMOV's model~\cite{damov}: cache energy per hit and miss, 2\,pJ/bit DRAM array and 8\,pJ/bit logic-layer energy, 2\,pJ/bit for the host's off-chip links, and 63\,pJ per router plus 71\,pJ per link for every remote hop. The host is charged this HMC energy per bit, links included, instead of DDR4 energy, so the reported savings are conservative. Core pipeline energy is not modelled, as in DAMOV.
 
-We compare four designs: (i)~host; (ii)~host with prefetcher; (iii)~NDP with the client-major layout; and (iv)~NDP with \name{}, each with 1, 4, 16 and 64 cores. Updates have the size of MobileNetV2, ResNet-18 and ResNet-50 (3.5\,M, 11.7\,M and 25.6\,M parameters), $K\in\{8,32,128\}$ clients, and are dense, top-$k$ at 1\% and 10\%, or folded on arrival with $S=2$. All layouts produce bit-identical results. We report aggregation time, speedup over the 1-core host, energy, and the words that cross the memory channel (host) or a unit boundary (NDP).
+We compare four designs: (i)~host; (ii)~host with prefetcher; (iii)~NDP with the client-major layout; and (iv)~NDP with \name{}, each with 1, 4, 16 and 64 cores. Updates have the size of MobileNetV2, ResNet-18 and ResNet-50 (3.5\,M, 11.7\,M and 25.6\,M parameters), $K\in\{8,32,128\}$ clients, and are dense, top-$k$ at 1\% and 10\%, or folded on arrival with $S=2$. All layouts produce bit-identical results. Simulated time varies slightly between runs: over three runs of 12 configurations (MobileNetV2, $K=32$, 4 and 64 cores), \name{} varied by at most 1.4\% and client-major by at most 3.4\%, except one client-major fold run at 4 cores that was 18\% faster than the other two; Table~\ref{tab:ablation} reports medians for these configurations. We report aggregation time, speedup over the 1-core host, energy, and the words that cross the memory channel (host) or a unit boundary (NDP).
 
 \begin{table}[t]
 \centering
@@ -220,11 +220,11 @@ Fig.~\ref{fig:variants} compares the update types at 64 cores. For top-$k$ updat
 
 \subsection{Traversal Order}
 \label{sec:ablation}
-Table~\ref{tab:ablation} isolates the traversal rules of Section~II for MobileNetV2 with $K=32$. With the layout alone (v1), a core with several units finished one before the next, the fold accumulator was a separate array, and the sparse kernel computed the address of every pair. Round-robin visiting and the accumulator placement cut the DRAM row conflicts of fold at 4 cores by 63\% (14.0\,M to 5.2\,M) and its time by 12\%, but fold still trails client-major. Walking blocks of pairs halves the instructions of the sparse kernel and saves 26--28\% of its cycles at 10\% density: against client-major, the loss at 4 cores shrinks from 1.55$\times$ to 1.12$\times$, and a 5\% loss at 64 cores becomes a 1.28$\times$ gain. At 1\% density, a 64-core \name{} remains 7\% slower than client-major for this model.
+Table~\ref{tab:ablation} isolates the traversal rules of Section~II for MobileNetV2 with $K=32$. With the layout alone (v1), a core with several units finished one before the next, the fold accumulator was a separate array, and the sparse kernel computed the address of every pair. Round-robin visiting and the accumulator placement cut the DRAM row conflicts of fold at 4 cores by 63\% (14.0\,M to 5.2\,M) and its time by 12\%, but fold still trails client-major. Walking blocks of pairs halves the instructions of the sparse kernel and saves 26--28\% of its cycles at 10\% density: against client-major, the loss at 4 cores shrinks from 1.55$\times$ to 1.12$\times$, and a 5\% loss at 64 cores becomes a 1.28$\times$ gain. At 1\% density, a 64-core \name{} remains 6\% slower than client-major for this model.
 
 \begin{table}[t]
 \centering
-\caption{Traversal Order: Cycles ($10^6$), MobileNetV2, $K=32$ (CM: Client-Major; v1: Layout Only)}
+\caption{Traversal Order: Cycles ($10^6$), MobileNetV2, $K=32$ (CM: Client-Major; v1: Layout Only; $^*$: Median of Three Runs)}
 \label{tab:ablation}
 \footnotesize
 \setlength{\tabcolsep}{4pt}
@@ -232,11 +232,11 @@ Table~\ref{tab:ablation} isolates the traversal rules of Section~II for MobileNe
 \toprule
 Update, cores & CM & \name{} v1 & \name{} & vs.\ CM \\
 \midrule
-Dense, 4      & 163.6 & 127.9 & 125.5 & 1.30$\times$ \\
-Dense, 64     & 10.16 & 5.74  & 5.87  & 1.73$\times$ \\
-Fold, 4       & 267.1 & 387.9 & 340.8 & 0.78$\times$ \\
+Dense, 4$^*$   & 163.6 & 127.9 & 125.5 & 1.30$\times$ \\
+Dense, 64$^*$  & 10.29 & 5.74  & 5.91  & 1.74$\times$ \\
+Fold, 4$^*$    & 326.9 & 387.9 & 340.8 & 0.96$\times$ \\
 Fold, 16      & 69.9  & 94.7  & 84.4  & 0.83$\times$ \\
-Top-$k$ 1\%, 64  & 1.15 & 1.79 & 1.23 & 0.93$\times$ \\
+Top-$k$ 1\%, 64$^*$ & 1.16 & 1.79 & 1.23 & 0.94$\times$ \\
 Top-$k$ 10\%, 4  & 99.7 & 154.2 & 111.4 & 0.89$\times$ \\
 Top-$k$ 10\%, 16 & 28.2 & 37.0 & 27.3 & 1.03$\times$ \\
 Top-$k$ 10\%, 64 & 9.94 & 10.49 & 7.78 & 1.28$\times$ \\
@@ -245,7 +245,7 @@ Top-$k$ 10\%, 64 & 9.94 & 10.49 & 7.78 & 1.28$\times$ \\
 \end{table}
 
 \subsection{Limitations}
-\name{} needs at least one core per unit for full locality; with fewer cores, NDP trails the host (4 cores). Fold is slower than client-major (6--15\% at 64 cores, up to 28\% at 4 cores), the price of its memory saving, and so are small, very sparse updates (MobileNetV2, 1\%). Our remote penalty is a model; the speedup over the host does not depend on it, but the gain over client-major NDP does. The receive path and the network are not simulated.
+\name{} needs at least one core per unit for full locality; with fewer cores, NDP trails the host (4 cores). Fold is 6--15\% slower than client-major at 64 cores, the price of its memory saving, and so are small, very sparse updates (MobileNetV2, 1\%). Our remote penalty is a model; the speedup over the host does not depend on it, but the gain over client-major NDP does. The receive path and the network are not simulated.
 
 \section{Conclusion}
 FedAvg aggregation is a data-movement problem. \name{} lays incoming updates out by parameter index so that near-data cores aggregate them without moving operands: with 64 NDP cores and dense updates it is 4.2--5.7$\times$ faster than the best host configuration, moves 545$\times$ fewer words and uses 33--36\% less energy than a 16-core host, and it also outperforms the host for sparse and streaming updates. We are extending it to secure aggregation and coordinate-wise robust aggregators, which have the same per-index structure, and evaluating it on a commercial PIM platform~\cite{prim}.

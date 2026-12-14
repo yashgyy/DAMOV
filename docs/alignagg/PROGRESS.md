@@ -468,3 +468,8 @@ not guaranteed to run on core t.
   `docs/alignagg/PAPER_NUMBERS.md` (abstract 5.5x over 16-core host; ALIGNAGG 7.5x at 16 cores,
   37.9x at 64; client-major 20.6x, 96.9% remote; top-k 1% 17.3x; fold memory 43x).
 - Energy: reduction 55-92% depending on parameters; waiting for verified values.
+- **10b energy:** DAMOV energy model taken from the DAMOV paper (Table 1; NoC numbers from its
+  Section 4). `alignagg_energy.sh` + 14-check test (2 planted bugs caught). Expected (rough
+  estimate from DRAM requests): about 35-40% lower than the 16-core host for dense, because the
+  model charges the host only 12 pJ/bit (HMC links) instead of DDR4 energy (conservative).
+  _Waiting for your run._

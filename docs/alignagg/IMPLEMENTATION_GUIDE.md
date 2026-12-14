@@ -6496,3 +6496,22 @@ bash scripts/alignagg_metrics.sh config_files/final/manifest.csv > final_metrics
 `wc -l` must print 577; the last line must say `576 runs, 0 without results`. Energy uses the
 placeholder parameters at this point: `results.csv` keeps instructions, DRAM requests and hops,
 so the final energy values are applied afterwards without rerunning anything.
+
+### 10b. Energy with the DAMOV energy model
+
+Parameters from the DAMOV paper [4], Table 1 (caches: L1 15/33, L2 46/93, L3 945/1904 pJ per
+hit/miss; HMC: 2 pJ/bit internal, 8 pJ/bit logic layer, 2 pJ/bit links) and Section 4 (NoC: 63 pJ
+per request per router, 71 pJ per link traversal). New files: `simulator/scripts/alignagg_energy.sh`
+and `simulator/tests/alignagg/test_step10_energy.sh`. The host is charged DAMOV's HMC off-chip
+cost (12 pJ/bit), which is below DDR4's, so the savings are conservative. No core pipeline energy
+(as in DAMOV).
+
+```bash
+cd /DAMOV/simulator && bash tests/alignagg/test_step10_energy.sh
+bash scripts/alignagg_energy.sh config_files/final/manifest.csv > final_energy.txt 2>&1; tail -40 final_energy.txt
+```
+
+Tests: 14 checks (cache counting incl. filtered L1 hits and banked L3, last dump only, NDP L3
+ignored, DRAM / network energy, summary, parameter override); 2 planted bugs caught.
+Output: `config_files/final/energy.csv` and a summary (ALIGNAGG 64 cores vs host 16 cores and vs
+client-major 64 cores, per model / K / variant).

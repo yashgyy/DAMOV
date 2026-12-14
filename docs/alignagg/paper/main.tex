@@ -1,0 +1,138 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{cite,amsmath,amssymb,graphicx,booktabs,xcolor,tikz,pgfplots}
+\usetikzlibrary{arrows.meta,positioning,fit,calc}
+\pgfplotsset{compat=1.18}
+\newcommand{\name}{\textsc{AlignAgg}}
+
+\begin{document}
+
+\title{Late Breaking Results: Index-Aligned Near-Data Aggregation for Federated Averaging}
+
+% Double-blind submission: add authors only in the camera-ready version.
+\author{\IEEEauthorblockN{Anonymous Author(s)}
+\IEEEauthorblockA{Submitted for double-blind review}}
+
+\maketitle
+
+\begin{abstract}
+The aggregation step of federated learning (FL) streams every client update through the server's cache hierarchy to compute one multiply-add per word, which makes it bound by memory bandwidth. Near-data processing (NDP) can remove this data movement, but only if each NDP unit finds all of its operands locally. We propose \name{}, which places incoming updates by parameter index instead of by client, so that every NDP unit holds the same index range of all clients and aggregates it without any inter-unit or host traffic. In DAMOV-SIM, \name{} speeds up FedAvg aggregation by 5.5$\times$ over a 16-core host and reduces energy by 35\%.
+\end{abstract}
+
+\begin{IEEEkeywords}
+federated learning, near-data processing, processing in memory, aggregation, data placement
+\end{IEEEkeywords}
+
+\section{Introduction}
+In federated averaging~\cite{fedavg} the server combines the updates $u_1,\dots,u_K$ of $K$ clients, each a vector of $d$ parameters, into
+\begin{equation}
+w=\sum_{k=1}^{K}\alpha_k u_k,\qquad \alpha_k=n_k/n,
+\label{eq:fedavg}
+\end{equation}
+where $n_k$ is the number of samples of client $k$. Production systems aggregate hundreds of clients per round~\cite{flscale}, and a model occupies tens of megabytes~\cite{resnet}, so one round moves gigabytes from DRAM to the cores to perform one multiply-add per four bytes. The arithmetic is trivial; the data movement is not. Kernels with this profile are limited by DRAM bandwidth and are the ones that benefit most from near-data processing~\cite{damov,pimprimer}.
+
+NDP architectures place simple cores next to memory partitions, such as the vaults of 3D-stacked memory~\cite{tesseract} or the banks of commercial PIM modules~\cite{prim}. They have accelerated centralised ML training~\cite{pimml,pimopt}, where the dataset is partitioned across units once and reused. Aggregation is different: the operands arrive from the network every round, and the natural layout, one contiguous buffer per client, spreads the $K$ operands of each parameter over $K$ different places. An NDP core must then fetch most operands from other units, which reintroduces the data movement that NDP was meant to avoid. We are not aware of prior work that addresses FL aggregation on NDP.
+
+\textbf{Contribution.} We propose \name{}, a placement scheme that makes Eq.~\eqref{eq:fedavg} local to each NDP unit, together with variants for streaming and sparse updates.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize,>=Latex,
+  cell/.style={draw,minimum width=0.62cm,minimum height=0.3cm,inner sep=0pt,font=\tiny},
+  blk/.style={draw,rounded corners=1.5pt,align=center,inner sep=2pt}]
+\definecolor{ca}{RGB}{190,210,245}\definecolor{cb}{RGB}{200,235,200}\definecolor{cc}{RGB}{250,215,170}
+% ---------- (a) client-major on host
+\node[anchor=west,font=\scriptsize\bfseries] at (-0.6,0.5) {(a) Client-major layout, host aggregation};
+\foreach \k/\col/\y in {1/ca/0,2/cb/-0.4,3/cc/-0.8}{
+  \foreach \p/\x in {1/0,2/0.62,3/1.24,4/1.86}{
+    \node[cell,fill=\col] at (\x,\y) {$u_{\k}^{\p}$};
+  }
+  \node[anchor=east,font=\tiny] at (-0.35,\y) {client \k};
+}
+\node[draw,dashed,inner sep=3pt,fit={(-0.31,0.15) (2.17,-0.95)}] (mem) {};
+\node[font=\tiny\itshape,anchor=north] at (mem.south) {DRAM};
+\node[blk,fill=gray!15,minimum width=1.1cm,minimum height=1.0cm] (cache) at (4.35,-0.4) {L3 / L2\\/ L1};
+\node[blk,fill=yellow!25,minimum width=1.1cm,minimum height=1.0cm] (cpu) at (6.3,-0.4) {Host\\cores};
+\draw[->,very thick,red!70!black] (mem.east) -- node[above,font=\tiny]{$K\!\cdot\! d$ words} node[below,font=\tiny]{mem.\ channel} (cache.west);
+\draw[->,thick] (cache) -- (cpu);
+% ---------- (b) index-aligned on NDP
+\node[anchor=west,font=\scriptsize\bfseries] at (-0.6,-1.85) {(b) \name{}: index-aligned layout, near-data aggregation};
+\foreach \p/\x in {1/0.15,2/2.05,3/3.95,4/5.85}{
+  \foreach \k/\col/\y in {1/ca/-2.45,2/cb/-2.78,3/cc/-3.11}{
+    \node[cell,fill=\col,minimum width=0.8cm] at (\x,\y) {$u_{\k}^{\p}$};
+  }
+  \node[cell,fill=red!20,minimum width=0.8cm] (w\p) at (\x,-3.6) {$w^{\p}$};
+  \node[blk,fill=yellow!25,font=\tiny,minimum height=0.9cm] (n\p) at (\x+0.83,-2.78) {NDP\\core};
+  \draw[->] (n\p.south) |- (w\p.east);
+  \node[draw,dashed,inner sep=2.5pt,fit={(\x-0.42,-2.27) (\x+1.2,-3.78)}] (v\p) {};
+  \node[font=\tiny\itshape,anchor=north] at (v\p.south) {unit \p};
+}
+\end{tikzpicture}
+\caption{$u_k^p$ is the $p$-th index range of client $k$'s update. (a) With one buffer per client, the host pulls all $K\!\cdot\! d$ words over the memory channel. (b) \name{} stores range $p$ of every client in NDP unit $p$, which computes $w^p$ locally.}
+\label{fig:overview}
+\end{figure}
+
+\section{\name{}}
+\subsection{Index-Aligned Placement}
+Let the memory consist of $P$ NDP units. \name{} splits the parameter index space into $P$ equal ranges and reserves in unit $p$ a region of $K$ slots of $d/P$ words. When a segment of client $k$'s update arrives, the receive path writes the part that falls in range $p$ into slot $k$ of unit $p$ (Fig.~\ref{fig:overview}b). The mapping is a fixed function of the offset within the update, so it needs no metadata and can be applied by the receive handler or programmed into the DMA descriptors. The placement costs nothing extra: each word is still written to memory exactly once.
+
+\subsection{Local Aggregation}
+After placement, unit $p$ holds $u_1^p,\dots,u_K^p$. Its NDP core evaluates Eq.~\eqref{eq:fedavg} for its range and writes $w^p$ to a local result slot. No operand crosses a unit boundary and nothing crosses the memory channel except the $K$ scalars $\alpha_k$ and a start command. The new global model stays in memory, where the NIC reads it for the next broadcast.
+
+\subsection{Fold-on-Arrival}
+Buffered asynchronous protocols~\cite{fedbuff} aggregate updates as they arrive. \name{} supports this by keeping an accumulator $a^p$ in each unit and computing $a^p \leftarrow a^p+\alpha_k u_k^p$ as soon as a segment has been written. The slot is then reused, which reduces the server's memory footprint from $O(Kd)$ to $O(d)$ plus the segments in flight.
+
+\subsection{Sparse Updates}
+With top-$k$ sparsification~\cite{sparsecomm} an update is a list of (index, value) pairs. The receive path buckets the pairs by index range, and each unit scatter-adds its bucket into its own range of $w$. The random accesses that make sparse aggregation hostile to caches are thereby confined to memory local to one unit.
+
+\section{Evaluation Methodology}
+We use DAMOV-SIM~\cite{damov}, built on ZSim~\cite{zsim} and Ramulator~\cite{ramulator}, with its host and NDP configurations (Table~\ref{tab:config}). The simulator has no network model, so updates are written into memory before the measured region; the placement itself only changes destination addresses. To model the cost of operands outside a unit, we add a latency penalty for every access to a remote unit, proportional to its hops on the logic-layer network (4.8\,ns per hop for reads, 4.0\,ns for writes; 18.5\,ns on average). With fewer than $P$ cores a core serves several units, visiting them block by block; with 64 cores two cores share a unit. We estimate energy with DAMOV's model~\cite{damov} (cache, DRAM, link and network energy). The host is charged HMC link rather than DDR4 energy, so the reported savings are conservative.
+
+\begin{table}[t]
+\centering
+\caption{Simulated configurations}
+\label{tab:config}
+\footnotesize
+\begin{tabular}{@{}ll@{}}
+\toprule
+Host & 1--64 4-wide out-of-order cores; 32\,kB L1, 256\,kB L2, \\
+ & 8\,MB shared L3; with and without stream prefetcher \\
+NDP & 1--64 cores, 32\,kB L1 only, $P=32$ units \\
+Memory & DDR4-2400 (host); 3D-stacked, HMC-like (NDP) \\
+Updates & $d$ of MobileNetV2, ResNet-18, ResNet-50; \\
+ & $K\in\{8, 32, 128\}$; dense, and top-$k$ at 1\% and 10\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+We compare four designs: (i)~host; (ii)~host with prefetcher; (iii)~NDP with the client-major layout; and (iv)~NDP with \name{}. We report aggregation time, speedup over~(i), energy, and the number of words that cross the memory channel or a unit boundary.
+
+\section{Preliminary Results}
+Fig.~\ref{fig:results} shows the speedup for dense updates with ResNet-18 and $K=32$. Host aggregation saturates at 16 cores, consistent with a bandwidth-bound kernel. NDP with the client-major layout reaches 20.6$\times$, limited by remote accesses, which make up 96.9\% of its memory accesses. \name{} reaches 7.5$\times$ at 16 cores and scales to 37.9$\times$ at 64, with 0.2\% remote accesses; energy falls by 35\%. For top-$k$ updates at 1\% density the speedup is 17.3$\times$; only for the smallest model, MobileNetV2, does the host's L3 capture enough reuse to need less energy. Fold-on-arrival lowers peak memory use by 43$\times$ at $K=128$.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=\columnwidth,height=3.4cm,xmode=log,log basis x=2,xmin=1,xmax=64,
+  ymode=log,log basis y=2,ymin=0.25,ymax=64,
+  xtick={1,4,16,64},xticklabels={1,4,16,64},
+  ytick={0.25,1,4,16,64},yticklabels={0.25,1,4,16,64},
+  xlabel={Cores},ylabel={Speedup over 1-core host},
+  label style={font=\scriptsize},tick label style={font=\scriptsize},
+  legend style={font=\tiny,at={(0.5,1.03)},anchor=south,legend columns=4,draw=none}]
+\addplot coordinates {(1,1.00) (4,3.54) (16,6.86) (64,6.84)};
+\addplot coordinates {(1,1.83) (4,6.36) (16,6.72) (64,6.20)};
+\addplot coordinates {(1,0.40) (4,1.32) (16,5.67) (64,20.65)};
+\addplot coordinates {(1,0.41) (4,1.73) (16,7.54) (64,37.89)};
+\legend{Host,Host+pref.,NDP client-major,\name{}}
+\end{axis}
+\end{tikzpicture}
+\caption{Aggregation speedup versus core count (ResNet-18, $K=32$, dense updates).}
+\label{fig:results}
+\end{figure}
+
+\section{Conclusion and Ongoing Work}
+FedAvg aggregation is a data-movement problem. \name{} lays incoming updates out by parameter index so that near-data cores can aggregate them without moving operands. We are extending it to secure aggregation and coordinate-wise robust aggregators, which have the same per-index structure, and evaluating it on a commercial PIM platform~\cite{prim}.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+\end{document}

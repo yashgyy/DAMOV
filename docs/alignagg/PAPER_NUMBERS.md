@@ -8,7 +8,7 @@ other designs from `main`). Speedup = time of the 1-core host run (same model, K
 | Placeholder | Value | Where it comes from |
 |---|---|---|
 | Abstract [X]x over a [16]-core host | **5.5x** (ResNet-18, K = 32, dense; ALIGNAGG 64 cores vs host 16 cores) | 37.89 / 6.86. Range over all 9 dense model/K cases: 4.2x-6.8x |
-| Abstract / Sec. IV [Y%] energy | **open** (see Energy) | |
+| Abstract / Sec. IV [Y%] energy | **35%** (ResNet-18, K = 32, dense; ALIGNAGG 64 cores vs host 16 cores). Dense range 33-36% | DAMOV energy model, `final_energy.csv` |
 | Table I host cores [64] | 1-64 | |
 | Table I NDP cores [64], P = [32] | 1-64, P = 32 | |
 | Table I K | {8, 32, 128} | |
@@ -59,17 +59,35 @@ The y axis must reach about 40 (log scale recommended). pgfplots:
   at 4 cores NDP (1.73x) is behind the host (3.54x).
 - 1 NDP core is 0.41x of 1 host core (simple in-order-class core, L1 only).
 
-## Energy (open)
+## Energy (DAMOV energy model)
 
-Model: E = instructions x E_instr + DRAM bits x E_array + movement (host: bits x E_offchip;
-NDP: bits x E_tsv + hops x 512 x E_hop). The reduction depends strongly on the parameters
-(ResNet-18, K = 32, dense, ALIGNAGG 64 cores vs host 16 cores):
+Model and parameters from DAMOV [4], Table 1 and Section 4: L1 15/33, L2 46/93, L3 945/1904 pJ per
+hit/miss; HMC 2 pJ/bit internal + 8 pJ/bit logic layer (+ 2 pJ/bit links for the host); remote-vault
+network 63 pJ router + 71 pJ link per request per hop; no core pipeline energy. The host is charged
+the HMC link energy instead of DDR4 energy, which understates host energy: the savings are
+conservative. Results: `docs/alignagg/results/final_energy.csv` (`scripts/alignagg_energy.sh`).
 
-| Set | E_instr host/NDP | E_array | E_offchip | E_tsv | E_hop | Reduction | Dense range |
-|---|---|---|---|---|---|---|---|
-| A placeholders | 100 / 50 | 2 | 15 | 1 | 0.5 | 75.6% | 69.8-76.1% |
-| B HMC paper (DDR3 65 pJ/bit total, HMC DRAM 3.7) | 100 / 50 | 3.7 | 61.3 | 0 | 0.5 | 91.7% | 90.0-91.8% |
-| C conservative | 100 / 50 | 3.7 | 10 | 2 | 2 | 55.1% | 47.6-55.9% |
+ALIGNAGG 64 cores vs 16-core host / vs client-major NDP 64 cores (mean over the 9 model/K cases):
 
-Needed: parameters verified in the primary sources (DAMOV [4] energy model; Jeddeloh & Keeth,
-VLSI 2012), then one value for [Y%].
+| Variant | vs 16-core host | vs client-major |
+|---|---|---|
+| dense | 34.7% lower (32.6-35.8%) | 7.9% lower |
+| fold (S = 2) | 26.6% lower | 7.1% lower |
+| sparse 10% | 27.2% lower (23.6-29.0%) | 9.2% lower |
+| sparse 1%, ResNet-18/50 | 28.8-33.6% lower | 9-12% lower |
+| sparse 1%, MobileNetV2 | 2.5x-4.9x **higher** | -24% to +12% |
+
+ResNet-18, K = 32, dense: host 16 cores 206.3 mJ (DRAM 152.6, caches 53.7); client-major 64 cores
+145.5 mJ (DRAM 127.5, network 12.4); ALIGNAGG 64 cores 133.6 mJ (DRAM 127.6, network 0.03).
+NDP saves the host's L2/L3 and off-chip link energy; ALIGNAGG also removes the inter-vault
+network energy.
+
+Outlier (MobileNetV2, sparse 1%): the touched part of w is small enough for the host's 8 MB L3, so
+the host makes 1.1M DRAM requests, while the NDP cores (32 kB L1 only) make 9.3-9.5M (each
+scatter-add misses and writes back). ALIGNAGG is still faster than the 16-core host (8.1x vs 6.3x
+over the 1-core host) but uses more energy. Worth one sentence as a limitation: for small sparse
+updates the host's cache hierarchy captures the reuse.
+
+Suggested text: Sec. III "We estimate energy with DAMOV's model [4] (cache, DRAM, link and
+network energy); charging the host the HMC link energy underestimates its DDR4 energy, so the
+reported savings are conservative." Sec. IV "...energy falls by 35%."

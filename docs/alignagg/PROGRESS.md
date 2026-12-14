@@ -473,3 +473,7 @@ not guaranteed to run on core t.
   estimate from DRAM requests): about 35-40% lower than the 16-core host for dense, because the
   model charges the host only 12 pJ/bit (HMC links) instead of DDR4 energy (conservative).
   _Waiting for your run._
+- **Your run 10b:** test 14/14; energy for 576 runs (`results/final_energy.csv`). ResNet-18 K = 32
+  dense: 35.3% below the 16-core host, 8.2% below client-major. Dense 32.6-35.8%. Outlier:
+  MobileNetV2 sparse 1% uses 2.5-4.9x the host energy (host L3 captures the reuse). [Y%] = 35%.
+  All paper placeholders filled (`PAPER_NUMBERS.md`).

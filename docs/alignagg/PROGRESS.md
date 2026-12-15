@@ -489,3 +489,9 @@ not guaranteed to run on core t.
 - **Host on HMC done (72/72):** ALIGNAGG 64 cores is 2.4-2.6x faster than the best HMC host for
   dense (was 5.4-5.5x vs DDR4), 1.9x for fold, 2.9-3.3x for sparse10, 3.1x for ResNet sparse1;
   MobileNetV2 sparse1: the HMC host is 2.4x faster. Energy unchanged. See PAPER_NUMBERS.md.
+- **ESL letter rewritten after the review:** headline vs the host on the same HMC (2.4-2.6x dense,
+  K = 32); DDR4 host kept as a second baseline; 545x moved out of the abstract and defined; placement
+  as contiguous 8 kB chunks (P * B); sparse: no atomics, bucketing cost, CM needs per-client barriers;
+  related work (parameter server, reduce-scatter, SwitchML, ATP, LIFL); capacity limitation for
+  K = 128 (6.0 / 13.2 GB > 4 GB cube); latency-only penalty favours client-major; core energy and
+  OOO NDP cores stated. Pending: Table II HMC-host column for K = 8 / 128 (tag hosthmc2, 24 runs).

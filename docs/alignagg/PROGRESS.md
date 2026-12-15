@@ -486,3 +486,6 @@ not guaranteed to run on core t.
   (and the pilot's 326.1M), so the main-sweep run is an 18% fast outlier. Table III now uses medians;
   "fold up to 28% slower at 4 cores" removed (was the outlier).
 - **Host on HMC (tag hosthmc, 72 runs, host/host_pref, 4/16/64 cores, K = 32):** running.
+- **Host on HMC done (72/72):** ALIGNAGG 64 cores is 2.4-2.6x faster than the best HMC host for
+  dense (was 5.4-5.5x vs DDR4), 1.9x for fold, 2.9-3.3x for sparse10, 3.1x for ResNet sparse1;
+  MobileNetV2 sparse1: the HMC host is 2.4x faster. Energy unchanged. See PAPER_NUMBERS.md.

@@ -91,3 +91,21 @@ updates the host's cache hierarchy captures the reuse.
 Suggested text: Sec. III "We estimate energy with DAMOV's model [4] (cache, DRAM, link and
 network energy); charging the host the HMC link energy underestimates its DDR4 energy, so the
 reported savings are conservative." Sec. IV "...energy falls by 35%."
+
+## Host on the same HMC (tag hosthmc, K = 32, 4/16/64 cores; `results/hosthmc_raw.txt`)
+
+ALIGNAGG 64 cores vs the best host (any of host/host_pref x 4/16/64 cores), K = 32:
+
+| Case | vs best DDR4 host | vs best HMC host | DDR4 / HMC host |
+|---|---|---|---|
+| dense (MobileNetV2 / ResNet-18 / ResNet-50) | 5.38 / 5.52 / 5.36 | 2.59 / 2.38 / 2.55 | 2.1-2.3 |
+| fold2 | 5.34-5.39 | 1.88-1.93 | 2.8-2.9 |
+| sparse10 | 9.6-10.6 | 2.90-3.31 | 3.2-3.3 |
+| sparse1 ResNet-18/50 | 12.5-12.7 | 3.11-3.12 | 4.0-4.1 |
+| sparse1 MobileNetV2 | 1.20 | **0.42 (host 2.4x faster)** | 2.9 |
+
+- The HMC host still scales at 64 cores (ResNet-18 dense: 7.75x at 16, 15.95x at 64 over the
+  1-core DDR4 host; 84 GB/s), at 4 cores it is slower than the DDR4 host (1.89x vs 3.54x: HMC latency).
+- Energy is unchanged: the energy model already charged the host HMC energy per bit
+  (ResNet-18 dense host 16 cores: 206.3 mJ on both memories; ALIGNAGG 64 cores 133.6 mJ, 35% less).
+- The host gets the cube's full internal bandwidth (no off-chip link limit), which favours the host.

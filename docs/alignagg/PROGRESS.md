@@ -561,3 +561,5 @@ not guaranteed to run on core t.
   such memories). Cuts to stay at 4 pages: "instructions per word fall by 25%" (IV-A), "energy
   differs by under 1% between 16 and 64 cores" (IV-B), "14.0 M to 5.2 M" row conflicts (IV-D),
   "2.8-3.4x the host's rate" in the conclusion (still in abstract and IV-A).
+- Restored in IV-B: host energy differs by under 1% between 16 and 64 cores (justifies the 16-core
+  energy baseline). To stay at 4 pages, IV-A now says "at 16 cores it only matches the HMC host".

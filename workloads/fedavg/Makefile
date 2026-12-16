@@ -55,3 +55,7 @@ clean:
 	rm -f fedavg fedavg_v2 fedavg_v1check test_step9 $(TESTS) out_cm.txt out_aa.txt
 
 .PHONY: test test9 clean
+
+# Dense with arrival writes (NIC writes charged): kernel v2 plus -DFEDAVG_ARRIVE.
+fedavg_arrive: fedavg.c
+	$(CC) $(CFLAGS) -DFEDAVG_V2 -DFEDAVG_ARRIVE -o $@ $<

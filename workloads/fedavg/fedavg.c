@@ -125,6 +125,33 @@ static inline void agg_block(float *restrict dst, const float *restrict U,
     for (size_t j = 0; j < BLOCK_W; j++) dst[j] = acc[j];
 }
 
+/* -DFEDAVG_ARRIVE (binary fedavg_arrive): after a block of client k is read, the
+ * next round's block is written in its place. Every word is then written once
+ * and read once, as when the NIC writes arriving updates into the same memory.
+ * The writes come after the reads, so this round's result is unchanged. */
+static inline void agg_block_arrive(float *restrict dst, float *U,
+                                    const float *restrict alpha, size_t b,
+                                    size_t K, size_t dp, int layout) {
+    float acc[BLOCK_W];
+    for (size_t j = 0; j < BLOCK_W; j++) acc[j] = 0.0f;
+    for (size_t k = 0; k < K; k++) {
+        float *src = U + block_off(b, k, K, dp, layout);
+        const float a = alpha[k];
+        for (size_t j = 0; j < BLOCK_W; j++) {
+            float v = src[j];
+            acc[j] += a * v;
+            src[j] = v + 1.0f;
+        }
+    }
+    for (size_t j = 0; j < BLOCK_W; j++) dst[j] = acc[j];
+}
+#ifdef FEDAVG_ARRIVE
+#define AGG_BLOCK(dst, U, alpha, b, K, dp, layout) \
+    agg_block_arrive(dst, (float *)(U), alpha, b, K, dp, layout)
+#else
+#define AGG_BLOCK agg_block
+#endif
+
 /* The measured kernel. T > P requires T to be a multiple of P.
  * ALIGNAGG gives each thread a slot s in 0..T-1: its OpenMP thread id, or (with
  * AFFINITY_CORE_ID) the core it runs on. Slot s works on unit(s) s, s+T, ...
@@ -139,7 +166,7 @@ static void fedavg_aggregate_ex(float *w, const float *U, const float *alpha,
         #pragma omp parallel for schedule(static) num_threads(T)
         for (size_t b = 0; b < nblk; b++) {
             FEDAVG_ON_BLOCK(omp_get_thread_num(), b);
-            agg_block(w + b * BLOCK_W, U, alpha, b, K, dp, layout);
+            AGG_BLOCK(w + b * BLOCK_W, U, alpha, b, K, dp, layout);
         }
     } else {
         #pragma omp parallel num_threads(T)
@@ -161,7 +188,7 @@ static void fedavg_aggregate_ex(float *w, const float *U, const float *alpha,
 #endif
                     size_t b = r * P + p;
                     FEDAVG_ON_BLOCK(s, b);
-                    agg_block(w + b * BLOCK_W, U, alpha, b, K, dp, layout);
+                    AGG_BLOCK(w + b * BLOCK_W, U, alpha, b, K, dp, layout);
                 }
             if (core_end) core_end[t] = (affinity == AFFINITY_CORE_ID) ? FEDAVG_GET_CORE(t) : t;
         }

@@ -14,6 +14,7 @@
 #   host_pref  host OOO cores with L2 stream prefetcher, client-major layout
 #   ndp_cm     NDP cores, client-major layout
 #   ndp_aa     NDP cores, ALIGNAGG layout, work chosen by core id
+#   ndp_cm_io, ndp_aa_io   as ndp_cm, ndp_aa with in-order NDP cores (template_pim_inorder.cfg)
 #
 # usage (from simulator/): bash scripts/alignagg_configs.sh [options]
 #   --tag NAME            output folder name (default alignagg)
@@ -50,6 +51,8 @@ design_info() { # template layout affinity pim
         host_pref) echo "template_host_prefetch_ooo.cfg 0 0 0" ;;
         ndp_cm)    echo "template_pim_ooo.cfg 0 0 1" ;;
         ndp_aa)    echo "template_pim_ooo.cfg 1 1 1" ;;
+        ndp_cm_io) echo "template_pim_inorder.cfg 0 0 1" ;;
+        ndp_aa_io) echo "template_pim_inorder.cfg 1 1 1" ;;
         *) return 1 ;;
     esac
 }
@@ -117,7 +120,7 @@ IFS=, read -r -a C_LIST <<< "$CORES"
 IFS=, read -r -a M_LIST <<< "$MODELS"
 IFS=, read -r -a K_LIST <<< "$CLIENTS"
 IFS=, read -r -a V_LIST <<< "$VARIANTS"
-for x in "${D_LIST[@]}"; do design_info "$x" >/dev/null || die "unknown design '$x' (choose from host,host_pref,ndp_cm,ndp_aa)"; done
+for x in "${D_LIST[@]}"; do design_info "$x" >/dev/null || die "unknown design '$x' (choose from host,host_pref,ndp_cm,ndp_aa,ndp_cm_io,ndp_aa_io)"; done
 for x in "${M_LIST[@]}"; do model_d "$x" >/dev/null || die "unknown model '$x' (choose from mobilenetv2,resnet18,resnet50,tiny)"; done
 for x in "${V_LIST[@]}"; do variant_info "$x" >/dev/null || die "unknown variant '$x' (choose from dense,fold2,sparse1,sparse10)"; done
 for x in "${K_LIST[@]}"; do case "$x" in ''|*[!0-9]*|0) die "bad K '$x'" ;; esac; done

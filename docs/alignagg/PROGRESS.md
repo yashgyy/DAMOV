@@ -552,3 +552,4 @@ not guaranteed to run on core t.
   clause, remote % at 4/16 cores, private-memory clause in II-A, Table III row "Top-k 10%, 16"
   (1.03x, not discussed), shorter conclusion (sparse/streaming summary removed), DAMOV reference
   as "et al." (8 authors, IEEE style), shorter Table III caption, Fig. 3 height 3.0 cm.
+  Table III row "Top-k 10%, 16" (1.03x) restored at the user's request; still 4 pages.

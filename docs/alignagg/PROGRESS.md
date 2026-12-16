@@ -530,3 +530,14 @@ not guaranteed to run on core t.
   `sed -i 's/^\([[:space:]]*\)ramulatorConfig = \(.*\)$/&\n\1ratedMemClock = true;/' <cfg>`.
   Running 30 rated-clock configs (dense, K = 32, 64 cores): tags r_hmc_host, r_ndp, r_ddr4,
   r_arr_host, r_arr_ndp.
+- **Rated-clock runs done (30/30) and letter updated (still 4 pages):** at the rated clock ALIGNAGG is
+  2.55-2.83x vs the best host on HMC, 6.1-6.4x vs DDR4 (host at 94% of 19.2 GB/s), 1.80-1.93x vs
+  client-major; energy unchanged; with arrival writes 0.41-0.42 Tb/s (one 400 Gb/s port), 2.8-3.4x
+  the host. Letter: methodology states DAMOV's clocking and the rated-clock repeat; hop penalty as
+  6/5 memory cycles (4.8/4.0 ns at rated clock); bandwidth shares 14% (host) / 33% (ALIGNAGG) of the
+  cube's internal bandwidth at DAMOV's clock; two-ports claim replaced by one port at rated clock;
+  786 configurations (footnote). Review text fixes: Eq. 1 indexed 0..K-1, Table III headers,
+  545x removed, abstract notes fold trails client-major, network-binding sentence, secure
+  aggregation sentence, HBM-PIM named as target, thermal pointer to in-order results.
+  Cut to fit: fold host-cache explanation, "layer above 8 kB spreads over all units" clause,
+  shorter figure heights, shorter in-order top-k wording.

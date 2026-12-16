@@ -553,3 +553,11 @@ not guaranteed to run on core t.
   (1.03x, not discussed), shorter conclusion (sparse/streaming summary removed), DAMOV reference
   as "et al." (8 authors, IEEE style), shorter Table III caption, Fig. 3 height 3.0 cm.
   Table III row "Top-k 10%, 16" (1.03x) restored at the user's request; still 4 pages.
+- ESL letter, sixth review: II-A "Eq. 2 depends only on P and B" -> "The unit of each block depends
+  only on P and B" (Eq. 2 contains K); IV-A remote % restored (87.5% at 4 cores, 50% at 16);
+  host-wins case in abstract and conclusion (host faster for sparse updates that fit in its
+  caches); CM defined in Table III caption; IV-D 64-core dense gap stated as run-to-run variation;
+  venue sentence in introduction (aggregation as memory-system design for the embedded cores of
+  such memories). Cuts to stay at 4 pages: "instructions per word fall by 25%" (IV-A), "energy
+  differs by under 1% between 16 and 64 cores" (IV-B), "14.0 M to 5.2 M" row conflicts (IV-D),
+  "2.8-3.4x the host's rate" in the conclusion (still in abstract and IV-A).

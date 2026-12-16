@@ -115,3 +115,10 @@ ALIGNAGG 64 cores vs the best host (any of host/host_pref x 4/16/64 cores), K = 
 ALIGNAGG 64 cores vs the best HMC host: MobileNetV2 1.88x / 2.93x, ResNet-18 2.03x / 2.49x,
 ResNet-50 2.12x / 2.77x (K = 8 / 128). All dense: 1.9-2.9x, growing with K. Energy vs the 16-core
 HMC host: 32.5-35.8% lower (all dense).
+
+## In-order NDP cores (tags inorder_cm / inorder_aa, K = 32; `results/inorder_raw.txt`)
+
+ALIGNAGG in-order, 64 cores: vs the best (OOO) host on HMC dense 1.96-2.18x, sparse10 1.86-2.15x,
+sparse1 ResNet 1.82-1.87x, MobileNetV2 sparse1 0.24x, fold 1.07-1.09x; vs in-order client-major dense
+1.65-1.71x, sparse10 1.30-1.37x, sparse1 1.17-1.19x (MobileNetV2 0.82x), fold 0.92x. Slowdown vs OOO
+NDP: dense 17-21%, sparse/fold 54-77%. Energy within 1% of OOO NDP except sparse1 (+1.4% to +11.2%).

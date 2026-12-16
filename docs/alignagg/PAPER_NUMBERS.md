@@ -109,3 +109,9 @@ ALIGNAGG 64 cores vs the best host (any of host/host_pref x 4/16/64 cores), K = 
 - Energy is unchanged: the energy model already charged the host HMC energy per bit
   (ResNet-18 dense host 16 cores: 206.3 mJ on both memories; ALIGNAGG 64 cores 133.6 mJ, 35% less).
 - The host gets the cube's full internal bandwidth (no off-chip link limit), which favours the host.
+
+### Host on HMC, K = 8 / 128 dense (tag hosthmc2, 16/64 cores; `results/hosthmc2_raw.txt`)
+
+ALIGNAGG 64 cores vs the best HMC host: MobileNetV2 1.88x / 2.93x, ResNet-18 2.03x / 2.49x,
+ResNet-50 2.12x / 2.77x (K = 8 / 128). All dense: 1.9-2.9x, growing with K. Energy vs the 16-core
+HMC host: 32.5-35.8% lower (all dense).

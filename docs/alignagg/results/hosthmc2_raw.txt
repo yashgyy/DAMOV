@@ -1,0 +1,25 @@
+# design cores model K cycles E_total_mJ   (host on HMC, dense, tag hosthmc2)
+host 16 mobilenetv2 8 7752720 17.8
+host 16 mobilenetv2 128 125858363 237.9
+host 16 resnet18 8 25301351 59.6
+host 16 resnet18 128 347358659 792.9
+host 16 resnet50 8 56479328 130.3
+host 16 resnet50 128 902312851 1733.8
+host 64 mobilenetv2 8 4313716 17.9
+host 64 mobilenetv2 128 61742121 238.2
+host 64 resnet18 8 12983454 59.8
+host 64 resnet18 128 175271061 793.4
+host 64 resnet50 8 30452381 130.8
+host 64 resnet50 128 428593743 1734.7
+host_pref 16 mobilenetv2 8 7937812 17.8
+host_pref 16 mobilenetv2 128 172022169 246.8
+host_pref 16 resnet18 8 20552675 59.7
+host_pref 16 resnet18 128 450423611 818.9
+host_pref 16 resnet50 8 65990356 130.6
+host_pref 16 resnet50 128 1379873010 1791.2
+host_pref 64 mobilenetv2 8 4368360 18.0
+host_pref 64 mobilenetv2 128 85737253 269.1
+host_pref 64 resnet18 8 12897616 60.0
+host_pref 64 resnet18 128 244278019 897.4
+host_pref 64 resnet50 8 32171534 131.2
+host_pref 64 resnet50 128 636222646 1974.0

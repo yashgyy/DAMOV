@@ -495,3 +495,4 @@ not guaranteed to run on core t.
   related work (parameter server, reduce-scatter, SwitchML, ATP, LIFL); capacity limitation for
   K = 128 (6.0 / 13.2 GB > 4 GB cube); latency-only penalty favours client-major; core energy and
   OOO NDP cores stated. Pending: Table II HMC-host column for K = 8 / 128 (tag hosthmc2, 24 runs).
+- **hosthmc2 done (24/24):** Table II HMC-host column filled; dense 1.9-2.9x vs the HMC host, energy 32-36%.

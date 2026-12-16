@@ -507,3 +507,12 @@ not guaranteed to run on core t.
   updates; 744 breakdown; same SSE2 binary; Dense 64 v1 vs final within run-to-run variation; K=128
   rows marked as exceeding one cube; Fig. 3 energy bars replaced by text (Fig. 4 -> Fig. 3).
   Open: an AVX2 host-on-HMC check for the host-tuning concern.
+- **Third review addressed (still 4 pages):** Flagger (ISCA 2024) cited and novelty narrowed to
+  near-memory processing; Tb/s removed from abstract and conclusion, text now gives the rate without
+  NIC writes and the bandwidth-bound estimate with them (about half: 0.47-0.82 Tb/s; not simulated).
+  Fold throughput was not used: the fold kernel generates arriving data on the cores and does an
+  accumulator read-modify-write per client (ResNet-18 K=32: about 0.36 Tb/s), so it understates a NIC
+  path. Partial-model sentence dropped; dropouts get alpha_k = 0. Client bucketing: the server
+  broadcasts P, B and cores per unit. Smaller fixes: 744 arithmetic, run count, energy wording,
+  K trend (ALIGNAGG instructions per word fall 25% K=8->128, client-major 5%), SSE2 because ZSim's
+  decoder emits no micro-ops for AVX, Fig. 3 labels/legend, references in citation order.

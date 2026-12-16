@@ -122,3 +122,17 @@ ALIGNAGG in-order, 64 cores: vs the best (OOO) host on HMC dense 1.96-2.18x, spa
 sparse1 ResNet 1.82-1.87x, MobileNetV2 sparse1 0.24x, fold 1.07-1.09x; vs in-order client-major dense
 1.65-1.71x, sparse10 1.30-1.37x, sparse1 1.17-1.19x (MobileNetV2 0.82x), fold 0.92x. Slowdown vs OOO
 NDP: dense 17-21%, sparse/fold 54-77%. Energy within 1% of OOO NDP except sparse1 (+1.4% to +11.2%).
+
+## Throughput, bandwidth and sparse-path analysis (second review)
+- Throughput = update data / aggregation time, dense, 64 NDP cores vs best host on HMC (Tb/s):
+  MobileNetV2 K=8/32/128: host 0.50/0.57/0.56, ALIGNAGG 0.94/1.47/1.63;
+  ResNet-18: 0.56/0.63/0.66 vs 1.13/1.51/1.63; ResNet-50: 0.52/0.57/0.59 vs 1.09/1.46/1.62.
+  Two 400 Gb/s ports = 0.8 Tb/s = 100 GB/s. ResNet-18 K=32: 1.5 GB/round, host 18.9 ms, ALIGNAGG 7.9 ms.
+- Bandwidth (ResNet-18, K=32, 64 cores): host on HMC 84 GB/s (26% of 320 GB/s internal),
+  ALIGNAGG 201 GB/s (63%). Client-major remote share 96.9% (31/32).
+- Cycles per (K+1)*d word, ResNet-18: ALIGNAGG 0.060/0.049/0.047 (K=8/32/128); client-major
+  0.090-0.092; HMC host (64 cores) 0.116-0.123.
+- Sparse bucketing on the server (`workloads/fedavg/analysis/bucket_cost.c`): generic 46 instr/pair,
+  T=64 specialized 34; aggregation 9.0 (client-major) / 9.7 (ALIGNAGG) instr/pair.
+- Skew (`analysis/skew.c`, ResNet-18 layer sizes): max/mean pairs per unit uniform 1.010,
+  small-layers-denser 1.029, 90%-in-3-layers 1.015, runs-of-16 1.032.

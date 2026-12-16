@@ -497,3 +497,13 @@ not guaranteed to run on core t.
   OOO NDP cores stated. Pending: Table II HMC-host column for K = 8 / 128 (tag hosthmc2, 24 runs).
 - **hosthmc2 done (24/24):** Table II HMC-host column filled; dense 1.9-2.9x vs the HMC host, energy 32-36%.
 - **In-order NDP done (72/72):** template_pim_inorder.cfg got the networkOverhead line; ALIGNAGG dense 2.0-2.2x vs the OOO host on HMC; new Section IV-E in the letter (744 configurations).
+- **Second review addressed (letter still 4 pages):** speed stays the headline, framed as throughput:
+  the best host on HMC keeps up with 0.50-0.66 Tb/s of incoming dense updates (< two 400 Gb/s ports),
+  ALIGNAGG with 0.94-1.63 Tb/s. Added: server-side bucketing cost (34-46 instr/pair vs 9-10 for
+  aggregation, `workloads/fedavg/analysis/bucket_cost.c`) so clients bucket; skew analysis (most
+  loaded unit <= 3.2% above average, `analysis/skew.c`); bandwidth use (host 84 GB/s = 26%, ALIGNAGG
+  201 GB/s = 63% of 320 GB/s); gains grow with K (ALIGNAGG time/word -22% K=8->128, others within 6%);
+  related work on TensorDIMM, RecNMP, PID-Comm, HBM-PIM; generality of Eq. 2, dropouts, partial
+  updates; 744 breakdown; same SSE2 binary; Dense 64 v1 vs final within run-to-run variation; K=128
+  rows marked as exceeding one cube; Fig. 3 energy bars replaced by text (Fig. 4 -> Fig. 3).
+  Open: an AVX2 host-on-HMC check for the host-tuning concern.

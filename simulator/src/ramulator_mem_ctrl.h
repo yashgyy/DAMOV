@@ -47,6 +47,10 @@ class Ramulator : public MemObject { //one Ramulator controller
     unsigned freqRatio;
     bool pim_mode;
     unsigned long long tickCounter = 0;
+    // ALIGNAGG: rated memory clock (sys.mem.ratedMemClock). Off by default, as in
+    // DAMOV: Ramulator then advances one memory cycle per core cycle.
+    bool ratedClock = false;
+    long long clkAcc = 0, cpuFs = 0, memFs = 0;   // femtoseconds
     int cpu_tick, mem_tick, tick_gcd;
     string application_name;
     ramulator::RamulatorWrapper* wrapper;
@@ -79,6 +83,8 @@ class Ramulator : public MemObject { //one Ramulator controller
 
     // Event-driven simulation (phase 2)
     uint32_t tick(uint64_t cycle);
+    // On: advance Ramulator at its own clock (tCK) instead of once per core cycle.
+    void setRatedClock(bool on, unsigned coreFreqMHz);
     void enqueue(RamulatorAccEvent* ev, uint64_t cycle);
 
   private:

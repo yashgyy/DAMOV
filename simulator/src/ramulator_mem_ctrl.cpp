@@ -110,6 +110,16 @@ Ramulator::Ramulator(std::string config_file, unsigned num_cpus, unsigned cache_
   name = _name;
 }
 
+// ALIGNAGG: advance Ramulator at its own clock (tCK, in ns) instead of once per core cycle.
+void Ramulator::setRatedClock(bool on, unsigned coreFreqMHz) {
+  ratedClock = on;
+  cpuFs = (long long)(1e9 / coreFreqMHz);
+  memFs = (long long)(tCK * 1e6);
+  clkAcc = 0;
+  info("[RAMULATOR] rated memory clock: %s (core %lld fs, memory %lld fs per cycle)",
+       on ? "on" : "off", cpuFs, memFs);
+}
+
 Ramulator::~Ramulator(){
   delete wrapper;
 }
@@ -161,7 +171,12 @@ uint64_t Ramulator::access(MemReq& req) {
 uint32_t Ramulator::tick(uint64_t cycle) {
   // REMOVE comments for clock divider (i.e., memory clock is different from host clock)
   //if((tickCounter % freqRatio) == 0){
-  wrapper->tick();
+  if (!ratedClock || memFs <= 0) {
+    wrapper->tick();
+  } else {
+    clkAcc += cpuFs;
+    while (clkAcc >= memFs) { clkAcc -= memFs; wrapper->tick(); }
+  }
   //}
   //tickCounter++;
 

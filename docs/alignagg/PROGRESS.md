@@ -568,3 +568,9 @@ not guaranteed to run on core t.
   -> 28% faster at 64), IV-E in-order (65-71% faster than CM; fold 7-9% faster than host), Table III
   last column "vs. CM" in percent (+30, +74, -4, -17, -6, -11, +3, +28). Ranges reaching 2x or more
   (e.g. 1.2-2.1x, 1.9-2.9x) and Table II stay in x.
+- Reverted the percent change (user chose option 1): every speed comparison between designs now in x,
+  percent only for energy, bandwidth, remote-access shares and a design's change against itself.
+  Converted: 26-34% -> 1.26-1.34x, 23-38% -> 1.23-1.38x, 15-27% -> 1.15-1.27x, CM 5-15% faster ->
+  1.05-1.15x, CM 6-15% faster (fold) -> 1.06-1.15x, "within 4%" -> 0.96x, IV-D sparse now
+  0.65x -> 0.89x (4 cores) and 0.95x -> 1.28x (64 cores), same direction as Table III. Table III
+  column renamed "vs. CM", caption: "Speedup of ALIGNAGG over CM, >1x Means Faster".

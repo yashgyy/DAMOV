@@ -150,7 +150,7 @@ Fig.~\ref{fig:scaling} shows the speedup for dense updates with ResNet-18 and $K
 
 Table~\ref{tab:dense} shows that the result holds for every model and client count: at 64 cores \name{} is 1.9--2.9$\times$ faster than the best host on HMC, 4.2--5.7$\times$ faster than the best host on DDR4, and 1.2--2.1$\times$ faster than client-major NDP. All three gains grow with $K$, because the time per word of \name{} falls by 22\% from $K=8$ to 128 (ResNet-18), as the per-block setup is spread over more clients, while those of the host and client-major stay within 6\%.
 
-\textbf{Rated clock and throughput.} At the rated memory clock (dense, $K=32$, 64 cores), \name{} is 2.55--2.83$\times$ faster than the best host on HMC, 6.1--6.4$\times$ than on DDR4 (which then moves 94\% of its 19.2\,GB/s), and 80--93\% faster than client-major, so the gains above are conservative. Update data over aggregation time is the network rate a server absorbs. With dense updates and a variant that also writes the next round's block in place, as the NIC would, \name{} matches a 400\,Gb/s port (0.41--0.42\,Tb/s), 20--35\% above client-major's rate and 2.8--3.4$\times$ the best host's (0.12--0.15\,Tb/s).
+\textbf{Rated clock and throughput.} At the rated memory clock (dense, $K=32$, 64 cores), \name{} is 2.55--2.83$\times$ faster than the best host on HMC, 6.1--6.4$\times$ than on DDR4 (which then moves 94\% of its 19.2\,GB/s), and 1.80--1.93$\times$ than client-major, so the gains above are conservative. Update data over aggregation time is the network rate a server absorbs. With dense updates and a variant that also writes the next round's block in place, as the NIC would, \name{} matches a 400\,Gb/s port (0.41--0.42\,Tb/s), 1.20--1.35$\times$ client-major's rate and 2.8--3.4$\times$ the best host's (0.12--0.15\,Tb/s).
 
 \begin{table}[t]
 \centering
@@ -182,7 +182,7 @@ ResNet-50   & 8   & 2.1$\times$ & 4.9$\times$ & 1.44$\times$ & 33.4\% & 7.3\% \\
 For ResNet-18 with $K=32$, the 16-core host moves 397\,M words over its memory interface, and client-major NDP moves 386\,M of its 398\,M words between units. \name{} moves only 0.73\,M (code, stacks, $\alpha_k$), since its operands never leave their unit. Every operand is still read from its DRAM array into the logic layer, which dominates energy: \name{} spends 127.6 of its 133.6\,mJ there, client-major 127.5 there and 12.4 on the inter-unit network of its 145.5\,mJ, and the host 152.6\,mJ on DRAM and links plus 53.7\,mJ in its caches (206.3\,mJ). Across dense cases \name{} uses 32--36\% less energy than the host (Table~\ref{tab:dense}), whose energy differs by under 1\% between 16 and 64 cores; its prefetcher adds up to 14\%.
 
 \subsection{Sparse and Streaming Updates}
-Fig.~\ref{fig:variants} compares the update types at 64 cores. For top-$k$ updates of ResNet-18 the hosts gain little from more cores, while \name{} reaches 17.3$\times$ (1\%) and 17.5$\times$ (10\%): 3.1--3.2$\times$ faster than the host on HMC and 26--34\% faster than client-major, at 29--30\% less energy than the host. Across all models and $K$, \name{} beats client-major by 23--38\% at 10\%, and by 15--27\% at 1\% for the ResNets. For MobileNetV2 at 1\%, the host's 8\,MB L3 captures the reuse of the small model: the host on HMC is 2.4$\times$ faster than \name{}, which uses 2.5--4.9$\times$ more energy, and client-major is 5--15\% faster. Fold-on-arrival lowers peak memory use by $(K{+}1)/(S{+}1)=43\times$ at $K=128$; at $K=32$ it is 1.9$\times$ faster than the host on HMC, at 26.5\% less energy. Client-major, however, is 6--15\% faster than \name{} for fold at 64 cores (Fig.~\ref{fig:variants}), because the accumulator updates and arriving writes in one unit raise its DRAM row conflicts; at 16 cores \name{} is 17\% slower than client-major (Table~\ref{tab:ablation}).
+Fig.~\ref{fig:variants} compares the update types at 64 cores. For top-$k$ updates of ResNet-18 the hosts gain little from more cores, while \name{} reaches 17.3$\times$ (1\%) and 17.5$\times$ (10\%): 3.1--3.2$\times$ faster than the host on HMC and 1.26--1.34$\times$ faster than client-major, at 29--30\% less energy than the host. Across all models and $K$, \name{} is 1.23--1.38$\times$ faster than client-major at 10\%, and 1.15--1.27$\times$ at 1\% for the ResNets. For MobileNetV2 at 1\%, the host's 8\,MB L3 captures the reuse of the small model: the host on HMC is 2.4$\times$ faster than \name{}, which uses 2.5--4.9$\times$ more energy, and client-major is 1.05--1.15$\times$ faster. Fold-on-arrival lowers peak memory use by $(K{+}1)/(S{+}1)=43\times$ at $K=128$; at $K=32$ it is 1.9$\times$ faster than the host on HMC, at 26.5\% less energy. Client-major, however, is 1.06--1.15$\times$ faster than \name{} for fold at 64 cores (Fig.~\ref{fig:variants}), because the accumulator updates and arriving writes in one unit raise its DRAM row conflicts; at 16 cores \name{} reaches only 0.83$\times$ of client-major (Table~\ref{tab:ablation}).
 
 \begin{figure}[t]
 \centering
@@ -207,11 +207,11 @@ Fig.~\ref{fig:variants} compares the update types at 64 cores. For top-$k$ updat
 
 \subsection{Traversal Order}
 \label{sec:ablation}
-Table~\ref{tab:ablation} isolates the rules of Section~II for MobileNetV2 with $K=32$. With the layout alone (v1), a core finished one unit before the next, the fold accumulator was separate, and the sparse kernel addressed each pair. For dense updates the rules matter little: 2\% at 4 cores, and at 64 cores both run the same loop and the gap is run-to-run variation (v1: 5.74 and 5.88\,M cycles in two runs). For fold, round-robin visiting and the accumulator placement cut the DRAM row conflicts at 4 cores by 63\% and the time by 12\%, to within 4\% of client-major. Walking blocks of pairs halves the instructions of the sparse kernel and saves 26--28\% of its cycles at 10\% density: against client-major, \name{} goes from 35\% to 11\% slower at 4 cores, and from 5\% slower to 28\% faster at 64 cores.
+Table~\ref{tab:ablation} isolates the rules of Section~II for MobileNetV2 with $K=32$. With the layout alone (v1), a core finished one unit before the next, the fold accumulator was separate, and the sparse kernel addressed each pair. For dense updates the rules matter little: 2\% at 4 cores, and at 64 cores both run the same loop and the gap is run-to-run variation (v1: 5.74 and 5.88\,M cycles in two runs). For fold, round-robin visiting and the accumulator placement cut the DRAM row conflicts at 4 cores by 63\% and the time by 12\%, to 0.96$\times$ of client-major. Walking blocks of pairs halves the instructions of the sparse kernel and saves 26--28\% of its cycles at 10\% density: against client-major, \name{} goes from 0.65$\times$ to 0.89$\times$ at 4 cores, and from 0.95$\times$ to 1.28$\times$ at 64 cores.
 
 \begin{table}[t]
 \centering
-\caption{Cycles ($10^6$) by Traversal Order, MobileNetV2, $K=32$ (CM: Client-Major; vs.\ CM: Speed Change of \name{}; v1: Layout Only; $^*$: Median of 3 Runs)}
+\caption{Cycles ($10^6$) by Traversal Order, MobileNetV2, $K=32$ (CM: Client-Major; vs.\ CM: Speedup of \name{} over CM, ${>}1\times$ Means Faster; v1: Layout Only; $^*$: Median of 3 Runs)}
 \label{tab:ablation}
 \footnotesize
 \setlength{\tabcolsep}{4pt}
@@ -219,21 +219,21 @@ Table~\ref{tab:ablation} isolates the rules of Section~II for MobileNetV2 with $
 \toprule
 Update, cores & CM & v1 & \name{} & vs.\ CM \\
 \midrule
-Dense, 4$^*$   & 163.6 & 127.9 & 125.5 & $+$30\% \\
-Dense, 64$^*$  & 10.29 & 5.74  & 5.91  & $+$74\% \\
-Fold, 4$^*$    & 326.9 & 387.9 & 340.8 & $-$4\% \\
-Fold, 16      & 69.9  & 94.7  & 84.4  & $-$17\% \\
-Top-$k$ 1\%, 64$^*$ & 1.16 & 1.79 & 1.23 & $-$6\% \\
-Top-$k$ 10\%, 4  & 99.7 & 154.2 & 111.4 & $-$11\% \\
-Top-$k$ 10\%, 16 & 28.2 & 37.0 & 27.3 & $+$3\% \\
-Top-$k$ 10\%, 64 & 9.94 & 10.49 & 7.78 & $+$28\% \\
+Dense, 4$^*$   & 163.6 & 127.9 & 125.5 & 1.30$\times$ \\
+Dense, 64$^*$  & 10.29 & 5.74  & 5.91  & 1.74$\times$ \\
+Fold, 4$^*$    & 326.9 & 387.9 & 340.8 & 0.96$\times$ \\
+Fold, 16      & 69.9  & 94.7  & 84.4  & 0.83$\times$ \\
+Top-$k$ 1\%, 64$^*$ & 1.16 & 1.79 & 1.23 & 0.94$\times$ \\
+Top-$k$ 10\%, 4  & 99.7 & 154.2 & 111.4 & 0.89$\times$ \\
+Top-$k$ 10\%, 16 & 28.2 & 37.0 & 27.3 & 1.03$\times$ \\
+Top-$k$ 10\%, 64 & 9.94 & 10.49 & 7.78 & 1.28$\times$ \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 \subsection{In-Order NDP Cores}
 \label{sec:inorder}
-Out-of-order cores strain the logic layer's thermal budget. With DAMOV's simpler in-order NDP cores (64 cores, $K=32$), \name{} slows down by 17--21\% for dense updates and 54--77\% for sparse and fold updates. It remains 2.0--2.2$\times$ faster than the out-of-order host on HMC and 65--71\% faster than in-order client-major for dense updates, 1.8--2.2$\times$ faster than the host for top-$k$ (ResNets); fold only matches the host (7--9\% faster). Energy changes by less than 1\%, except for top-$k$ at 1\% (up to 11\%).
+Out-of-order cores strain the logic layer's thermal budget. With DAMOV's simpler in-order NDP cores (64 cores, $K=32$), \name{} slows down by 17--21\% for dense updates and 54--77\% for sparse and fold updates. It remains 2.0--2.2$\times$ faster than the out-of-order host on HMC and 1.65--1.71$\times$ faster than in-order client-major for dense updates, 1.8--2.2$\times$ faster than the host for top-$k$ (ResNets); fold only matches the host (1.07--1.09$\times$). Energy changes by less than 1\%, except for top-$k$ at 1\% (up to 11\%).
 
 \subsection{Limitations}
 \name{} needs at least one core per unit (Section~IV-A). A host with AVX, software prefetching or more outstanding misses per core might narrow the gap, as it uses only 14\% of the internal bandwidth. Our arrival writes are issued by the cores, not by a NIC. Dense ResNet updates with $K=128$ (6.0 and 13.2\,GB) exceed one 4\,GB cube; the simulator folds the extra addresses onto it, which keeps each block's unit but approximates DRAM row behavior.

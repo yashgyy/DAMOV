@@ -581,3 +581,5 @@ not guaranteed to run on core t.
   fastest HMC host is the 64-core one in all 9 dense cases, and ALIGNAGG's energy reduction vs the
   64-core host is 32.9-35.9%, within the stated 32-36%. Final checks: 4 pages, no overfull boxes,
   no undefined references, all 23 references cited.
+- Abstract energy sentence now "than the host on that memory" (matches Table II, 16-core HMC host;
+  vs the 64-core host the range would be 33-36%).

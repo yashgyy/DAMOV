@@ -574,3 +574,6 @@ not guaranteed to run on core t.
   1.05-1.15x, CM 6-15% faster (fold) -> 1.06-1.15x, "within 4%" -> 0.96x, IV-D sparse now
   0.65x -> 0.89x (4 cores) and 0.95x -> 1.28x (64 cores), same direction as Table III. Table III
   column renamed "vs. CM", caption: "Speedup of ALIGNAGG over CM, >1x Means Faster".
+- Baselines made explicit: methodology defines "the host" in comparisons as its fastest configuration
+  (4/16/64 cores, with or without prefetcher) for speed and the 16-core host for energy; Table II
+  caption now says speedup over the fastest host and CM, energy vs the 16-core host and CM.

@@ -541,3 +541,14 @@ not guaranteed to run on core t.
   aggregation sentence, HBM-PIM named as target, thermal pointer to in-order results.
   Cut to fit: fold host-cache explanation, "layer above 8 kB spreads over all units" clause,
   shorter figure heights, shorter in-order top-k wording.
+- **Fifth review (ChatGPT) addressed, still 4 pages:** novelty reframed (layout gives the dense
+  gains, rules keep it from losing elsewhere); network motivation tied to dense updates of many
+  concurrent tasks (not async); abstract: "matches the rate of a 400 Gb/s port", client-major
+  faster for fold and small sparse updates (in-order dropped from abstract); K needed at round
+  start; sparse path for deployments without secure aggregation; DDR4 host called a low-end
+  reference; HMC chosen because DAMOV-SIM models it; no contention favors client-major; core and
+  static energy argument (64 NDP cores use 15-20% fewer core-seconds than the 16-core host: 508 vs
+  621 core-ms for ResNet-18); host MLP in limitations. Cuts: O(Kd)->O(Sd) sentence, NIC-reads-model
+  clause, remote % at 4/16 cores, private-memory clause in II-A, Table III row "Top-k 10%, 16"
+  (1.03x, not discussed), shorter conclusion (sparse/streaming summary removed), DAMOV reference
+  as "et al." (8 authors, IEEE style), shorter Table III caption, Fig. 3 height 3.0 cm.

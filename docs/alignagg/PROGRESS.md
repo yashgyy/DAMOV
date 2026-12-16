@@ -563,3 +563,8 @@ not guaranteed to run on core t.
   "2.8-3.4x the host's rate" in the conclusion (still in abstract and IV-A).
 - Restored in IV-B: host energy differs by under 1% between 16 and 64 cores (justifies the 16-core
   energy baseline). To stay at 4 pages, IV-A now says "at 16 cores it only matches the HMC host".
+- Ratios below 2x now in percent: IV-A rated clock (80-93% faster than CM; 20-35% above CM's rate),
+  IV-C fold at 16 cores (17% slower than CM), IV-D sparse (35% -> 11% slower at 4 cores, 5% slower
+  -> 28% faster at 64), IV-E in-order (65-71% faster than CM; fold 7-9% faster than host), Table III
+  last column "vs. CM" in percent (+30, +74, -4, -17, -6, -11, +3, +28). Ranges reaching 2x or more
+  (e.g. 1.2-2.1x, 1.9-2.9x) and Table II stay in x.

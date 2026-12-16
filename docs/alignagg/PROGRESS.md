@@ -520,3 +520,13 @@ not guaranteed to run on core t.
   (= two 400 Gb/s ports) at 202-206 GB/s; the best host on HMC falls to 0.25-0.32 Tb/s, so the lead
   grows to 2.4-3.2x (vs 2.4-2.6x without writes); vs client-major 1.18-1.34x. Letter: throughput back
   in abstract (K = 32 qualifier) and conclusion, 756 configurations, limitation: writes issued by cores.
+- **Memory clock finding (reviewer: DDR4 host at 36 GB/s > 19.2 GB/s peak):** DAMOV's ZSim-Ramulator
+  wrapper ticks Ramulator once per 2.4 GHz core cycle (clock divider commented out in
+  `src/ramulator_mem_ctrl.cpp`), so DDR4-2400 (tCK 0.833 ns) and HMC (tCK 0.8 ns) run 2.0x / 1.92x
+  above rated in all designs, and the 6/5-memory-cycle hop penalty is 2.5/2.1 ns, not 4.8/4.0 ns.
+  Added `sys.mem.ratedMemClock` (default off). Test (host DDR4, 16 cores, tiny, K = 8):
+  off 2.67 M cycles, 35.1 GB/s; on 5.35 M cycles, 17.5 GB/s (91% of 19.2). In the container,
+  configs get the switch with
+  `sed -i 's/^\([[:space:]]*\)ramulatorConfig = \(.*\)$/&\n\1ratedMemClock = true;/' <cfg>`.
+  Running 30 rated-clock configs (dense, K = 32, 64 cores): tags r_hmc_host, r_ndp, r_ddr4,
+  r_arr_host, r_arr_ndp.

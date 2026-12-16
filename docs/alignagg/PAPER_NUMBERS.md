@@ -148,3 +148,19 @@ Rate = 32 * d * 4 bytes / time, 2.4 GHz.
 | ResNet-50   | 0.32 Tb/s (no pref) | 0.60 | 0.79 | 204 | 2.44x | 1.32x |
 Without writes (same K, 64 cores): host 0.57/0.63/0.57, ALIGNAGG 1.47/1.51/1.46 Tb/s.
 Two 400 Gb/s ports = 0.8 Tb/s. Configurations in the letter: 744 + 12 = 756.
+
+## Rated memory clock (sys.mem.ratedMemClock = true; dense, K = 32, 64 cores; `results/rated_raw.txt`)
+DAMOV's default ticks Ramulator per 2.4 GHz core cycle (DDR4 2.0x, HMC 1.92x above rated).
+| | MobileNetV2 | ResNet-18 | ResNet-50 | main sweep (DAMOV clocking) |
+|---|---|---|---|---|
+| AA vs best host on HMC | 2.78x | 2.55x | 2.83x | 2.6 / 2.4 / 2.6x |
+| AA vs best host on DDR4 | 6.12x | 6.41x | 6.37x | 5.4 / 5.5 / 5.4x |
+| AA vs client-major | 1.80x | 1.93x | 1.87x | 1.73 / 1.83 / 1.73x |
+| Energy vs host on HMC / vs CM | 35.2 / 8.0% | 35.3 / 8.3% | 35.3 / 8.1% | unchanged |
+| AA Tb/s, no writes | 0.83 | 0.87 | 0.86 | 1.47 / 1.51 / 1.46 |
+| AA Tb/s, arrival writes | 0.42 | 0.41 | 0.42 | 0.80 / 0.78 / 0.79 |
+| best host Tb/s, arrival writes | 0.13 | 0.15 | 0.12 | 0.25 / 0.29 / 0.32 |
+| AA vs host / vs CM, arrival writes | 3.25 / 1.35x | 2.84 / 1.20x | 3.39 / 1.34x | 3.2 / 2.7 / 2.4x; 1.34 / 1.18 / 1.32x |
+| GB/s: AA, host on HMC, host DDR4 | 111, 40, 18.1 | 116, 45, 18.1 | 115, 41, 18.1 | |
+Bandwidth shares at the rated clock: AA 35-36% of 320 GB/s, host on HMC 12-14%, DDR4 host 94% of
+19.2 GB/s. Best hosts: plain host except ResNet-18 with arrival writes (prefetcher).

@@ -136,3 +136,15 @@ NDP: dense 17-21%, sparse/fold 54-77%. Energy within 1% of OOO NDP except sparse
   T=64 specialized 34; aggregation 9.0 (client-major) / 9.7 (ALIGNAGG) instr/pair.
 - Skew (`analysis/skew.c`, ResNet-18 layer sizes): max/mean pairs per unit uniform 1.010,
   small-layers-denser 1.029, 90%-in-3-layers 1.015, runs-of-16 1.032.
+
+## Arrival writes charged (tags arrive_host / arrive_ndp, binary fedavg_arrive; `results/arrive_raw.txt`)
+Dense, K = 32, 64 cores. After reading a block, the core writes the next round's block in place,
+so every word is written once and read once in the ROI (DRAM requests double vs plain dense).
+Rate = 32 * d * 4 bytes / time, 2.4 GHz.
+| Model | best host HMC | client-major | ALIGNAGG | AA DRAM GB/s | AA vs host | AA vs CM |
+|---|---|---|---|---|---|---|
+| MobileNetV2 | 0.25 Tb/s (pref) | 0.60 | 0.80 | 206 | 3.22x | 1.34x |
+| ResNet-18   | 0.29 Tb/s (pref) | 0.66 | 0.78 | 202 | 2.74x | 1.18x |
+| ResNet-50   | 0.32 Tb/s (no pref) | 0.60 | 0.79 | 204 | 2.44x | 1.32x |
+Without writes (same K, 64 cores): host 0.57/0.63/0.57, ALIGNAGG 1.47/1.51/1.46 Tb/s.
+Two 400 Gb/s ports = 0.8 Tb/s. Configurations in the letter: 744 + 12 = 756.

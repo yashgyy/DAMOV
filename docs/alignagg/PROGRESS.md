@@ -516,3 +516,7 @@ not guaranteed to run on core t.
   broadcasts P, B and cores per unit. Smaller fixes: 744 arithmetic, run count, energy wording,
   K trend (ALIGNAGG instructions per word fall 25% K=8->128, client-major 5%), SSE2 because ZSim's
   decoder emits no micro-ops for AVX, Fig. 3 labels/legend, references in citation order.
+- **Arrival-write runs done (12/12):** measured, not estimated: ALIGNAGG absorbs 0.78-0.80 Tb/s
+  (= two 400 Gb/s ports) at 202-206 GB/s; the best host on HMC falls to 0.25-0.32 Tb/s, so the lead
+  grows to 2.4-3.2x (vs 2.4-2.6x without writes); vs client-major 1.18-1.34x. Letter: throughput back
+  in abstract (K = 32 qualifier) and conclusion, 756 configurations, limitation: writes issued by cores.

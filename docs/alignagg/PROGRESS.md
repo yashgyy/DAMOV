@@ -577,3 +577,7 @@ not guaranteed to run on core t.
 - Baselines made explicit: methodology defines "the host" in comparisons as its fastest configuration
   (4/16/64 cores, with or without prefetcher) for speed and the 16-core host for energy; Table II
   caption now says speedup over the fastest host and CM, energy vs the 16-core host and CM.
+- Abstract: "less energy than that host" (the 64-core host on HMC named just before). Checked: the
+  fastest HMC host is the 64-core one in all 9 dense cases, and ALIGNAGG's energy reduction vs the
+  64-core host is 32.9-35.9%, within the stated 32-36%. Final checks: 4 pages, no overfull boxes,
+  no undefined references, all 23 references cited.

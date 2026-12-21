@@ -1,0 +1,40 @@
+# HPDC extension plan (after the CAL retitle, 22 Dec 2026)
+
+## How the CAL letter changed the HPDC story
+CAL now says: on logic-layer NDP cores, FL aggregation needs only alignment of the client buffers to
+the unit stride plus a per-unit traversal; the index-interleaved placement (Eq. 2) adds about 6%.
+HPDC takes the opposite regime: processing-using-DRAM (PuD), where the DRAM arrays themselves add.
+There, alignment to the vault stride is not enough:
+- operands of one operation must be in the same subarray, row-aligned (Ambit, SIMDRAM);
+- bit-serial arithmetic needs a vertical (transposed) layout: bit i of 65,536 values in one row;
+- a subarray cannot hold K x 32 rows (K = 32 needs 1,024 rows), so clients must be added as they arrive.
+So placement becomes a correctness requirement again, at subarray and bit granularity. The CAL
+letter is the motivation and the near-data baseline, cited, not repeated.
+
+## Proposed contributions
+1. Secure aggregation in DRAM: masked updates are integers mod 2^32, so bit-serial addition is exact
+   and the wraparound is free (drop the last carry). Clients pre-scale by alpha_k (fixed point), so
+   the server only adds; no multiply in DRAM.
+2. Subarray-aligned arrival layout (Eq. 2 at subarray granularity): chunk c of every client lands in
+   the subarray of accumulator c, transposed.
+3. Who transposes: a SIMDRAM-style unit at the memory controller, or the clients send bit-sliced
+   updates (no server cost; compare both).
+4. Streaming accumulation: one 32-row accumulator + one incoming slot per subarray; overlap the adds
+   with the network receive; dropouts handled by a host-expanded mask and an in-DRAM subtract.
+5. Optional: 1-bit majority vote (signSGD) with Ambit MAJ.
+6. Systems angle for HPDC: several concurrent FL tasks, host memory bandwidth freed, NIC/RDMA path.
+
+## Baselines
+Host with 12-channel DDR5 (the CAL bound: ResNet-18, K = 32, 1.5 GB, 3.3 ms at peak), host on HMC,
+CAL's logic-layer NDP (AlignAgg and AlignAgg-C), and in-DRAM aggregation.
+
+## Model to build (Step 15 onward)
+C model of PuD timing and energy: AAP/AP counts per 32-bit add (SIMDRAM: 8n+2), tRAS/tRP per AAP,
+tFAW / power limit on concurrent activations, refresh, transposition cost, arrival writes;
+data movement from our Ramulator traces. Rough estimate (unmeasured): about 0.4 ms per round for
+ResNet-18, K = 32, if enough banks work in parallel.
+
+## Open questions
+- Literature re-check on Google Scholar / DBLP (in-DRAM FL or secure aggregation).
+- HPDC 2027 call: dates and page limit not read yet (site blocked from this container).
+- Accuracy: fixed-point pre-scaling and quantization error of FedAvg (needs a small training check).

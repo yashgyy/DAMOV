@@ -652,3 +652,13 @@ not guaranteed to run on core t.
   removed, Table II caption says ranges hold without the dagger rows. Venue names abbreviated in the
   references to keep 4 pages. Not done: issue 3 (what limits ALIGNAGG), McPAT core power, ndp_cmv fold.
   The ESL version (paper/esl) is not updated.
+- **CAL letter, option 1 (22 Dec, after the seventh review):** retitled "AlignAgg: Unit-Local
+  Near-Data Aggregation for Federated Averaging". Main design = client buffers aligned to the unit
+  stride + per-unit traversal (AlignAgg-C); Eq. 2 is an optional index-interleaved placement
+  (results use it unless marked -C; fold accumulator builds on it; sparse claim removed). Abstract
+  and conclusion lead with energy and the alignment insight. Table II gains a C column (speedup of
+  interleaved over -C: 0.93/1.08/1.25, 1.02/1.00/0.99, 1.01/1.15/1.13); Fig. 2 gains an AlignAgg-C
+  line (1.71/7.42/38.05x at 4/16/64 cores); -C vs best HMC host 2.0-2.5x at 64 cores. "keep from
+  losing" -> "reduce its losses"; in-order back in IV-A; throughput sentence cut; top-k 17.3/17.5x
+  and fold 28.2x (CM 31.1x) restored; freed bandwidth: 50 GB/s = about 11% of a 12-ch DDR5 socket.
+  35.3% kept (unrounded 35.25%). 4 pages, no overfull lines. HPDC plan in `HPDC_PLAN.md`.

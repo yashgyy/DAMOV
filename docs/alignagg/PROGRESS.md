@@ -625,3 +625,7 @@ not guaranteed to run on core t.
   CAL: contribution = vault-aware aggregation (aligned per-client buffers + traversal by vault) and
   its rules (traversal for T < P, fold accumulator placement, per-vault sparse buckets); Eq. 2 is an
   optional layout with a modest extra gain at 64 cores. Next: Step 15 (host MSHR sweep).
+- **Direction A chosen (22 Dec):** CAL letter becomes in-DRAM (processing-using-DRAM) secure
+  aggregation; HMC near-data results become the baselines. Literature check in
+  `LITERATURE_INDRAM.md`: no prior FL server aggregation in PIM/PUD found; novelty = FL mapping
+  (mod 2^R masked sums, subarray-aligned arrival layout, streaming accumulation, dropout subtract).

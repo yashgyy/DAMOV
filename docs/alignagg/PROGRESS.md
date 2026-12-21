@@ -700,3 +700,12 @@ not guaranteed to run on core t.
   4% slower than the HMC host (7.8x); "Its vault controllers" -> "AlignAgg's"; Limitations: AlignAgg
   "beats the host only with at least one core per unit". 4 pages. Remaining before submission:
   CAL review mode / page rules, "Manuscript received XX" line, artifact link decision.
+- **CAL letter, final review fixes (22 Dec):** host queue numbers (103 requests, 100 cycles) removed
+  from the MLP sentence: they imply host contention inside the cube that we have not analysed
+  (host row stats not collected). Table II MobileNetV2 K=128 HMC host 2.4 checked (2.3523 -> 2.4).
+  [22] wording: "the 25 pJ/bit that [22] gives for DDRx DRAM" (Salami et al. background: about 7 pJ/bit
+  HBM vs 25 DDRx); static power caveat (AlignAgg runs 4.4x longer than the DDR5 bound). Run-to-run
+  variation labelled AlignAgg-I; IV-B uses AlignAgg only (0.2% of requests remote, 133.7 / 206.3 mJ);
+  in-order sentence says it was run for AlignAgg-I; "(iv) the same client buffers, aligned";
+  "The non-obvious parts are" -> "Beyond this". 4 pages, no overfull lines. Ready to submit
+  after the venue checks (review mode, page rules, "Manuscript received" line, artifact link).

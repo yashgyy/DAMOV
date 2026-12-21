@@ -128,24 +128,24 @@ Energy & L1 15/33, L2 46/93, L3 945/1904\,pJ per hit/miss \\
 
 \section{Results}
 \subsection{Dense Aggregation}
-Fig.~\ref{fig:scaling} shows the speedup for dense updates with ResNet-18 and $K=32$. The DDR4 host saturates at 16 cores (6.9$\times$). On the HMC the host is slower at 4 cores but scales to 16.0$\times$ at 64 cores; it then uses only 14\% of the cube's internal bandwidth. NDP with the client-major layout reaches 20.6$\times$, limited by remote accesses, which make up 96.9\% (31/32) of its memory accesses. \name{} reaches 38.1$\times$, 2.4$\times$ faster than the host on the same memory, with 0.2\% remote accesses, and uses 33\% of the internal bandwidth. \name{}'s vault controllers hold 50 requests on average (1.6 per vault of 8 banks), queued for only 2.8 memory cycles, so \name{} is bound by its cores' memory-level parallelism, not by the cube. With fewer cores than units a core serves several units, so at 16 cores it is 4\% slower than the HMC host (7.4$\times$ vs.\ 7.8$\times$).
+Fig.~\ref{fig:scaling} shows the speedup for dense updates with ResNet-18 and $K=32$. The DDR4 host saturates at 16 cores (6.9$\times$). On the HMC the host is slower at 4 cores but scales to 16.0$\times$ at 64 cores; it then uses only 14\% of the cube's internal bandwidth. NDP with the client-major layout is limited by remote accesses, 31 of every 32. \name{} is 2.4$\times$ faster than the host on the same memory and uses 33\% of the internal bandwidth. \name{}'s vault controllers hold 50 requests on average (1.6 per vault of 8 banks), queued for only 2.8 memory cycles, so \name{} is bound by its cores' memory-level parallelism, not by the cube. With fewer cores than units a core serves several units, so at 16 cores it is 4\% slower than the HMC host (7.4$\times$ vs.\ 7.8$\times$).
 
 \begin{figure}[t]
 \centering
 \begin{tikzpicture}
-\begin{axis}[width=\columnwidth,height=3.0cm,xmode=log,log basis x=2,xmin=1,xmax=64,
+\begin{axis}[width=\columnwidth,height=4.2cm,xmode=log,log basis x=2,xmin=1,xmax=64,
   ymode=log,log basis y=2,ymin=0.25,ymax=64,
   xtick={1,4,16,64},xticklabels={1,4,16,64},
   ytick={0.25,1,4,16,64},yticklabels={0.25,1,4,16,64},
   xlabel={Cores},ylabel={Speedup over 1-core host},
   label style={font=\scriptsize},tick label style={font=\scriptsize},
   legend style={font=\tiny,at={(0.5,1.03)},anchor=south,legend columns=3,draw=none},mark size=1.8pt]
-\addplot coordinates {(1,1.00) (4,3.54) (16,6.86) (64,6.84)};
-\addplot coordinates {(1,1.83) (4,6.36) (16,6.72) (64,6.20)};
-\addplot coordinates {(4,3.90) (16,7.75) (64,15.95)};
-\addplot coordinates {(1,0.40) (4,1.32) (16,5.67) (64,20.65)};
-\addplot coordinates {(1,0.41) (4,1.73) (16,7.54) (64,37.89)};
-\addplot coordinates {(4,1.71) (16,7.42) (64,38.05)};
+\addplot[gray,mark=o] coordinates {(1,1.00) (4,3.54) (16,6.86) (64,6.84)};
+\addplot[gray,dashed,mark=square] coordinates {(1,1.83) (4,6.36) (16,6.72) (64,6.20)};
+\addplot[black,mark=triangle*] coordinates {(4,3.90) (16,7.75) (64,15.95)};
+\addplot[orange!90!black,mark=diamond*] coordinates {(1,0.40) (4,1.32) (16,5.67) (64,20.65)};
+\addplot[blue!60,dashed,mark=x,mark size=2.4pt] coordinates {(1,0.41) (4,1.73) (16,7.54) (64,37.89)};
+\addplot[blue!80!black,thick,mark=*] coordinates {(4,1.71) (16,7.42) (64,38.05)};
 \legend{Host DDR4,Host DDR4+pref.,Host HMC (best),NDP client-major,\name{}-I,\name{}}
 \end{axis}
 \end{tikzpicture}
@@ -153,9 +153,9 @@ Fig.~\ref{fig:scaling} shows the speedup for dense updates with ResNet-18 and $K
 \label{fig:scaling}
 \end{figure}
 
-Table~\ref{tab:dense} shows that the result holds for every model and client count: at 64 cores \name{} is 2.0--2.4$\times$ faster than the best host on HMC, 4.5--5.5$\times$ faster than the best host on DDR4, and 1.3--1.8$\times$ faster than client-major NDP; its gain over client-major grows with $K$.
+Table~\ref{tab:dense} shows that the result holds for every model and client count, and that the gain over client-major grows with $K$.
 
-\textbf{Rated clock and in-order cores.} At the rated memory clock (dense, $K=32$, 64 cores), \name{} is 2.40--2.59$\times$ faster than the best host on HMC, 5.7--6.0$\times$ than on DDR4, and 1.68--1.81$\times$ than client-major, so the gains above are conservative. We ran DAMOV's in-order NDP cores, which fit the logic layer's thermal budget better, only with \name{}-I: it stays 2.0--2.2$\times$ faster than the host on HMC and 1.65--1.71$\times$ faster than in-order client-major (64 cores, $K=32$).
+\textbf{Rated clock and in-order cores.} At the rated memory clock (dense, $K=32$, 64 cores), \name{}'s gains grow (2.40--2.59$\times$ over the best host on HMC), so those above are conservative. We ran DAMOV's in-order NDP cores, which fit the logic layer's thermal budget better, only with \name{}-I: it stays 2.0--2.2$\times$ faster than the host on HMC and 1.65--1.71$\times$ faster than in-order client-major (64 cores, $K=32$).
 
 \textbf{Interleaved placement.} We use \name{}-I for fold-on-arrival (Section~II-C). For dense updates its speedup over \name{} is 0.93--1.25$\times$ (mean 1.06$\times$), depending on model and $K$, but needs a scatter-gather list and $K$ in advance, so we report \name{}.
 
@@ -186,28 +186,26 @@ ResNet-50   & 8   & 2.1 & 4.9 & 1.43 & 1.01 & 33.2\% & 7.0\% \\
 \end{table}
 
 \subsection{Data Movement and Energy}
-For ResNet-18 with $K=32$, the 16-core host moves 397\,M words over its memory interface, and client-major NDP moves 386\,M of its 398\,M words between units. \name{} sends only 0.2\% of its requests to another unit. Every operand is still read from its DRAM array into the logic layer, which dominates energy: \name{} spends 127.7 of its 133.7\,mJ there, client-major 12.4 of its 145.5\,mJ on the inter-unit network, and the host the same 127.2\,mJ in DRAM plus 25.4\,mJ on its links and 53.7\,mJ in its caches (206.3\,mJ): the saving is the host's links and caches. Across dense cases \name{} uses 32--36\% less energy than the host (Table~\ref{tab:dense}). With the 25\,pJ/bit that~\cite{hbmpower} gives for DDRx DRAM instead of the HMC's 12, the host would use 371.6\,mJ, and \name{} 64\% less.
+For ResNet-18 with $K=32$, the host moves every word over its memory interface and client-major NDP 97\% of them between units; \name{} sends 0.2\% of its requests to another unit. Every operand is still read from its DRAM array into the logic layer, which dominates energy: \name{} spends 127.7 of its 133.7\,mJ there, client-major 12.4 of its 145.5\,mJ on the inter-unit network, and the host the same 127.2\,mJ in DRAM plus 25.4\,mJ on its links and 53.7\,mJ in its caches (206.3\,mJ): the saving is the host's links and caches. Across dense cases \name{} uses 32--36\% less energy than the host (Table~\ref{tab:dense}). With the 25\,pJ/bit that~\cite{hbmpower} gives for DDRx DRAM instead of the HMC's 12, the host would use 371.6\,mJ, and \name{} 64\% less.
 
 \subsection{Sparse and Streaming Updates}
-Fig.~\ref{fig:variants} compares the update types at 64 cores. For top-$k$ updates of ResNet-18, \name{} reaches 17.3$\times$ (1\%) and 17.5$\times$ (10\%), 3.1--3.2$\times$ faster than the host on HMC and 1.26--1.34$\times$ faster than client-major, because each core's random accesses stay in its unit; for MobileNetV2 at 1\%, the host's 8\,MB L3 holds the small model and the host is 2.4$\times$ faster. Fold-on-arrival keeps $S$ ring slots in both NDP layouts, cutting peak memory use by $(K{+}1)/(S{+}1)$. \name{}-I reaches 28.2$\times$ at $K=32$, 1.9$\times$ the host. Client-major (31.1$\times$) is 1.06--1.15$\times$ faster at 64 cores, because accumulator updates and arriving writes in one unit raise DRAM row conflicts, but \name{}-I uses 6.4--7.3\% less energy, as its operands never cross the logic-layer network, which we model without contention. Our NDP cores write the arriving updates; a NIC's DMA writes would change these conflicts.
+Fig.~\ref{fig:variants} compares the update types at 64 cores. For top-$k$ updates of ResNet-18, \name{} is 3.1--3.2$\times$ faster than the host and 1.26--1.34$\times$ faster than client-major, because each core's random accesses stay in its unit; for MobileNetV2 at 1\%, the host's 8\,MB L3 holds the small model and the host is 2.4$\times$ faster. Fold-on-arrival keeps $S$ ring slots in both NDP layouts, cutting peak memory use by $(K{+}1)/(S{+}1)$. \name{}-I is 1.9$\times$ faster than the host, but client-major is 1.06--1.15$\times$ faster than \name{}-I at 64 cores, because accumulator updates and arriving writes in one unit raise DRAM row conflicts, but \name{}-I uses 6.4--7.3\% less energy, as its operands never cross the logic-layer network, which we model without contention. Our NDP cores write the arriving updates; a NIC's DMA writes would change these conflicts.
 
 \begin{figure}[t]
 \centering
 \begin{tikzpicture}
-\begin{axis}[ybar,width=\columnwidth,height=2.7cm,bar width=4.5pt,ymin=0,ymax=52,
+\begin{axis}[ybar,width=\columnwidth,height=3.2cm,bar width=9pt,ymin=0,ymax=3.9,ytick={0,1,2,3},
   symbolic x coords={Dense,Top-$k$ 1\%,Top-$k$ 10\%,Fold},xtick=data,
-  ylabel={Speedup over 1-core host},
+  ylabel={Speedup over best host},nodes near coords,nodes near coords style={font=\tiny},
   label style={font=\scriptsize},tick label style={font=\scriptsize},
-  legend style={font=\tiny,at={(0.5,1.03)},anchor=south,legend columns=4,draw=none},legend image code/.code={\draw[#1] (0cm,-0.06cm) rectangle (0.12cm,0.1cm);},
-  enlarge x limits=0.15]
-\addplot[fill=gray!30] coordinates {(Dense,6.9) (Top-$k$ 1\%,1.4) (Top-$k$ 10\%,1.7) (Fold,5.3)};
-\addplot[fill=gray!70] coordinates {(Dense,16.0) (Top-$k$ 1\%,5.6) (Top-$k$ 10\%,5.5) (Fold,14.9)};
-\addplot[fill=orange!60] coordinates {(Dense,20.6) (Top-$k$ 1\%,13.7) (Top-$k$ 10\%,13.1) (Fold,31.1)};
-\addplot[fill=blue!50] coordinates {(Dense,38.1) (Top-$k$ 1\%,17.3) (Top-$k$ 10\%,17.5) (Fold,28.2)};
-\legend{Best host DDR4,Best host HMC,Client-major (64),\name{} (64)}
+  legend style={font=\tiny,at={(0.5,1.03)},anchor=south,legend columns=2,draw=none},legend image code/.code={\draw[#1] (0cm,-0.06cm) rectangle (0.12cm,0.1cm);},
+  enlarge x limits=0.15,extra y ticks={1},extra y tick style={grid=major,grid style={dashed,gray}}]
+\addplot[fill=orange!60] coordinates {(Dense,1.29) (Top-$k$ 1\%,2.45) (Top-$k$ 10\%,2.38) (Fold,2.09)};
+\addplot[fill=blue!50] coordinates {(Dense,2.38) (Top-$k$ 1\%,3.09) (Top-$k$ 10\%,3.18) (Fold,1.89)};
+\legend{NDP client-major,\name{}}
 \end{axis}
 \end{tikzpicture}
-\caption{Speedup per update type (ResNet-18, $K=32$, fold with $S=2$); fold uses \name{}-I.}
+\caption{Speedup over the fastest host (DDR4 or HMC, 4--64 cores) for each update type, 64 NDP cores (ResNet-18, $K=32$, fold with $S=2$); fold uses \name{}-I.}
 \label{fig:variants}
 \end{figure}
 
@@ -336,9 +334,6 @@ J.~Nguyen \emph{et~al.}, ``Federated learning with buffered asynchronous
 A.~F. Aji and K.~Heafield, ``Sparse communication for distributed gradient
   descent,'' in \emph{Proc. EMNLP}, 2017.
 
-\bibitem{hbmpower}
-S.~S.~N. Larimi \emph{et~al.}, ``Understanding power consumption and reliability of high-bandwidth memory with voltage underscaling,'' in \emph{Proc. DATE}, 2021.
-
 \bibitem{zsim}
 D.~Sanchez and C.~Kozyrakis, ``{ZSim}: Fast and accurate microarchitectural
   simulation of thousand-core systems,'' in \emph{Proc. ISCA}, 2013.
@@ -346,6 +341,10 @@ D.~Sanchez and C.~Kozyrakis, ``{ZSim}: Fast and accurate microarchitectural
 \bibitem{ramulator}
 Y.~Kim, W.~Yang, and O.~Mutlu, ``Ramulator: A fast and extensible {DRAM}
   simulator,'' \emph{IEEE Comput. Archit. Lett.}, vol.~15, no.~1, 2016.
+
+
+\bibitem{hbmpower}
+S.~S.~N. Larimi \emph{et~al.}, ``Understanding power consumption and reliability of high-bandwidth memory with voltage underscaling,'' in \emph{Proc. DATE}, 2021.
 
 \end{thebibliography}
 

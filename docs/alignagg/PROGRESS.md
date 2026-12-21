@@ -760,3 +760,15 @@ not guaranteed to run on core t.
   index-interleaved placement" dropped (AlignAgg-I is now one of the fold rules, already covered by
   "rules for ... streaming (fold-on-arrival)"). Limitations: "its saving" -> "AlignAgg's saving"
   (the antecedent was the rated clock). Still 4 pages, no overfull lines.
+- **CAL review round 4 (21 Dec 2026):** references renumbered by first citation (Larimi et al. moved
+  from [22] to [24], after ZSim and Ramulator, first cited in Section III). Fig. 2: 4.2 cm high,
+  distinct line and marker styles per design. Fig. 3: now the speedup over the fastest host per
+  update type (bars: client-major and AlignAgg, values printed, dashed line at 1): dense 1.29 / 2.38,
+  top-k 1% 2.45 / 3.09, top-k 10% 2.38 / 3.18, fold 2.09 / 1.89 (from 20.6, 38.1 / 16.0; 13.7, 17.3 /
+  5.6; 13.1, 17.5 / 5.5; 31.1, 28.2 / 14.9). Prose numbers moved out of IV-A to IV-C (they are in
+  Tables II and III and Fig. 3): absolute speedups 20.6x / 38.1x, Table II ranges in IV-A, the rated
+  clock ranges except 2.40-2.59x, the 397 M / 386 M / 398 M words, top-k 17.3x / 17.5x, fold 28.2x
+  / 31.1x. 4 pages, no overfull lines.
+  In-order open: in-order runs exist only for AlignAgg-I; the suggested ±7% carry-over does not hold
+  (AlignAgg-I / AlignAgg at K = 32, 64 OoO cores: 1.08 / 1.00 / 1.15). Options: 3 in-order AlignAgg
+  runs (dense, K = 32, 64 cores) or a bound sentence.

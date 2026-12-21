@@ -772,3 +772,8 @@ not guaranteed to run on core t.
   In-order open: in-order runs exist only for AlignAgg-I; the suggested ±7% carry-over does not hold
   (AlignAgg-I / AlignAgg at K = 32, 64 OoO cores: 1.08 / 1.00 / 1.15). Options: 3 in-order AlignAgg
   runs (dense, K = 32, 64 cores) or a bound sentence.
+- **Limitations rewritten by the user (21 Dec 2026):** the user's paragraph replaces the DDR5 /
+  bandwidth / static-power sentences verbatim ("Against a well-provisioned host, the case for
+  AlignAgg is energy and the memory bandwidth it frees, not speed. ..."). Kept around it: "AlignAgg
+  beats the host only with at least one core per unit" and the K = 128 cube sentence (Table II's
+  dagger points to it). In-order AlignAgg runs: not doing (user's decision). 4 pages.

@@ -1,0 +1,13 @@
+# Build outputs (make); sources are committed, binaries are not.
+fedavg
+fedavg_v1check
+fedavg_v2
+fedavg_arrive
+fedavg_cmv
+test_step1
+test_step2
+test_step4
+test_step9
+test_cmv
+out_cm.txt
+out_aa.txt

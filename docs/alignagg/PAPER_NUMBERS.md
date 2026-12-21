@@ -246,3 +246,15 @@ CM 24.5% / 50.4% / 44.4% (4/16/64 cores), CMV 74.5% / 74.9% / 74.4%, AA 74.6% / 
 So the row-locality gain belongs to the work assignment; CMV and AA have the same hit rate, and at
 64 cores CMV even has fewer conflicts (ResNet-50 K=32: AA 13.34M, CMV 12.79M) yet is 15% slower.
 Eq. 2's 64-core advantage is not row-buffer locality; likely bank-level parallelism or queueing (not yet measured).
+
+## Energy of AlignAgg (= ndp_cmv; Step 15a; `results/cmv_energy.csv`)
+64 cores, dense. Reduction vs the 16-core host on HMC (K = 32: hosthmc; K = 8/128: hosthmc2, both 16
+cores without prefetcher) and vs client-major at 64 cores (`final_energy.csv`):
+| model | K | AlignAgg mJ | AlignAgg-I mJ | vs host-16 | vs CM |
+|---|---|---|---|---|---|
+| MobileNetV2 | 8 / 32 / 128 | 12.01 / 40.29 / 153.39 | 12.01 / 40.12 / 152.67 | 32.5 / 34.9 / 35.5% | 6.3 / 7.8 / 8.2% |
+| ResNet-18 | 8 / 32 / 128 | 39.78 / 133.71 / 508.97 | 39.63 / 133.56 / 509.03 | 33.3 / 35.2 / 35.8% | 7.1 / 8.1 / 8.5% |
+| ResNet-50 | 8 / 32 / 128 | 87.05 / 292.45 / 1112.84 | 86.77 / 292.34 / 1113.18 | 33.2 / 35.2 / 35.8% | 7.0 / 8.0 / 8.4% |
+Range 32.5-35.8% ("32-36%"); AlignAgg and AlignAgg-I differ by under 0.5%. ResNet-18 K = 32: AlignAgg
+127.7 mJ DRAM of 133.71; at 25 pJ/bit DDR the host uses 371.6 mJ, AlignAgg 64.0% less.
+Rated clock (r_cmv): 40.50 / 134.23 / 292.44 mJ (MobileNetV2 / ResNet-18 / ResNet-50, K = 32).

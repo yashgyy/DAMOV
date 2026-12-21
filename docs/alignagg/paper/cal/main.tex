@@ -32,7 +32,7 @@
 \maketitle
 
 \begin{abstract}
-The aggregation step of federated learning (FL) reads every client update from memory to compute one multiply-add per word, so on a host it is bound by memory access and spends most of its energy moving data through the memory channel and caches. We show that near-data processing (NDP) can keep this traffic inside memory without reorganizing the updates: if each client's buffer is aligned to the stride of the memory interleaving, block $b$ of every client lies in the same NDP unit, and it suffices that each core aggregate only its own unit's blocks, with no copies, one DMA transfer per client and no need to know the number of clients in advance. We propose \name{}, server-side FL aggregation built on this alignment, with rules for fewer cores than units, streaming (fold-on-arrival) and sparse (top-$k$) updates, and an optional index-interleaved placement. In DAMOV-SIM, with 64 NDP cores in 3D-stacked memory and dense updates from 8 to 128 clients, \name{} uses \textcolor{red}{[15a]} less energy than a host on the same memory and aggregates 2.0--2.4$\times$ faster than that host and 1.3--1.8$\times$ faster than NDP that splits the parameters contiguously among cores. Results for sparse and streaming updates are mixed.
+The aggregation step of federated learning (FL) reads every client update from memory to compute one multiply-add per word, so on a host it is bound by memory access and spends most of its energy moving data through the memory channel and caches. We show that near-data processing (NDP) can keep this traffic inside memory without reorganizing the updates: if each client's buffer is aligned to the stride of the memory interleaving, block $b$ of every client lies in the same NDP unit, and it suffices that each core aggregate only its own unit's blocks, with no copies, one DMA transfer per client and no need to know the number of clients in advance. We propose \name{}, server-side FL aggregation built on this alignment, with rules for fewer cores than units, streaming (fold-on-arrival) and sparse (top-$k$) updates, and an optional index-interleaved placement. In DAMOV-SIM, with 64 NDP cores in 3D-stacked memory and dense updates from 8 to 128 clients, \name{} uses 32--36\% less energy than a host on the same memory and aggregates 2.0--2.4$\times$ faster than that host and 1.3--1.8$\times$ faster than NDP that splits the parameters contiguously among cores. Results for sparse and streaming updates are mixed.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -161,7 +161,7 @@ Table~\ref{tab:dense} shows that the result holds for every model and client cou
 
 \begin{table}[t]
 \centering
-\caption{Dense Aggregation with 64 NDP Cores: Speedup of \name{} over the Fastest Host and Client-Major (CM), Speedup of \name{}-I over \name{} (I), and Energy Reduction of \name{}-I vs.\ the 16-Core Host on HMC and CM; Ranges in the Text Hold Without the $^\dagger$ Rows}
+\caption{Dense Aggregation with 64 NDP Cores: Speedup of \name{} over the Fastest Host and Client-Major (CM), Speedup of \name{}-I over \name{} (I), and Energy Reduction of \name{} vs.\ the 16-Core Host on HMC and CM; Ranges in the Text Hold Without the $^\dagger$ Rows}
 \label{tab:dense}
 \footnotesize
 \setlength{\tabcolsep}{3.0pt}
@@ -172,13 +172,13 @@ Table~\ref{tab:dense} shows that the result holds for every model and client cou
 Model & $K$ & HMC host & DDR4 host & CM & I & host-16 & CM \\
 \midrule
 MobileNetV2 & 8   & 2.0 & 4.5 & 1.32 & 0.93 & 32.5\% & 6.3\% \\
-            & 32  & 2.4 & 5.0 & 1.61 & 1.08 & 35.2\% & 8.1\% \\
-            & 128 & 2.4 & 4.5 & 1.68 & 1.25 & 35.8\% & 8.7\% \\
-ResNet-18   & 8   & 2.0 & 5.0 & 1.47 & 1.02 & 33.5\% & 7.5\% \\
-            & 32  & 2.4 & 5.5 & 1.84 & 1.00 & 35.3\% & 8.2\% \\
+            & 32  & 2.4 & 5.0 & 1.61 & 1.08 & 34.9\% & 7.8\% \\
+            & 128 & 2.4 & 4.5 & 1.68 & 1.25 & 35.5\% & 8.2\% \\
+ResNet-18   & 8   & 2.0 & 5.0 & 1.47 & 1.02 & 33.3\% & 7.1\% \\
+            & 32  & 2.4 & 5.5 & 1.84 & 1.00 & 35.2\% & 8.1\% \\
             & 128$^\dagger$ & 2.5 & 5.7 & 1.99 & 0.99 & 35.8\% & 8.5\% \\
-ResNet-50   & 8   & 2.1 & 4.9 & 1.43 & 1.01 & 33.4\% & 7.3\% \\
-            & 32  & 2.2 & 4.6 & 1.50 & 1.15 & 35.2\% & 8.1\% \\
+ResNet-50   & 8   & 2.1 & 4.9 & 1.43 & 1.01 & 33.2\% & 7.0\% \\
+            & 32  & 2.2 & 4.6 & 1.50 & 1.15 & 35.2\% & 8.0\% \\
             & 128$^\dagger$ & 2.5 & 5.0 & 1.69 & 1.13 & 35.8\% & 8.4\% \\
 \bottomrule
 \multicolumn{8}{@{}l}{\scriptsize $^\dagger$Needs more than one 4\,GB cube (Section~\ref{sec:limits}).}
@@ -186,7 +186,7 @@ ResNet-50   & 8   & 2.1 & 4.9 & 1.43 & 1.01 & 33.4\% & 7.3\% \\
 \end{table}
 
 \subsection{Data Movement and Energy}
-For ResNet-18 with $K=32$, the 16-core host moves 397\,M words over its memory interface, and client-major NDP moves 386\,M of its 398\,M words between units. \name{}-I moves only 0.73\,M, since its operands never leave their unit. Every operand is still read from its DRAM array into the logic layer, which dominates energy: \name{}-I spends 127.6 of its 133.56\,mJ there, client-major 12.4 of its 145.5\,mJ on the inter-unit network, and the host 152.6\,mJ on DRAM and links plus 53.7\,mJ in its caches (206.29\,mJ). Across dense cases \name{}-I uses 32--36\% less energy than the host (Table~\ref{tab:dense}), whose energy differs by under 1\% between 16 and 64 cores. With 25\,pJ/bit, typical of DDR DRAM~\cite{hbmpower}, instead of the HMC's 12, the host would use 371.6\,mJ, and \name{}-I 64\% less.
+For ResNet-18 with $K=32$, the 16-core host moves 397\,M words over its memory interface, and client-major NDP moves 386\,M of its 398\,M words between units. \name{}-I moves only 0.73\,M, since its operands never leave their unit. Every operand is still read from its DRAM array into the logic layer, which dominates energy: \name{} spends 127.7 of its 133.71\,mJ there, client-major 12.4 of its 145.5\,mJ on the inter-unit network, and the host 152.6\,mJ on DRAM and links plus 53.7\,mJ in its caches (206.29\,mJ). Across dense cases \name{} uses 32--36\% less energy than the host (Table~\ref{tab:dense}), whose energy differs by under 1\% between 16 and 64 cores. With 25\,pJ/bit, typical of DDR DRAM~\cite{hbmpower}, instead of the HMC's 12, the host would use 371.6\,mJ, and \name{} 64\% less.
 
 \subsection{Sparse and Streaming Updates}
 Fig.~\ref{fig:variants} compares the update types at 64 cores. For top-$k$ updates of ResNet-18, \name{} reaches 17.3$\times$ (1\%) and 17.5$\times$ (10\%), 3.1--3.2$\times$ faster than the host on HMC and 1.26--1.34$\times$ faster than client-major, because each core's random accesses stay in its unit; for MobileNetV2 at 1\%, the host's 8\,MB L3 holds the small model and the host is 2.4$\times$ faster. Fold-on-arrival (\name{}-I) cuts peak memory use by $(K{+}1)/(S{+}1)$ and reaches 28.2$\times$ at $K=32$, 1.9$\times$ the host, but client-major (31.1$\times$) is 1.06--1.15$\times$ faster at 64 cores, because accumulator updates and arriving writes in one unit raise DRAM row conflicts.
@@ -242,7 +242,7 @@ Top-$k$ 10\%, 64 & 9.94 & 10.49 & 7.78 & 1.28$\times$ \\
 \name{} needs at least one core per unit (Section~IV-A). Our hosts run SSE2 code and use only 14\% of the cube's bandwidth. A 12-channel DDR5-4800 socket (461\,GB/s) streaming the 1.5\,GB of ResNet-18 updates with $K=32$ at full bandwidth would take 3.3\,ms, less than \name{}'s 14.6\,ms at the rated clock. Each 400\,Gb/s port makes host aggregation read 50\,GB/s from DRAM, 11\% of that socket's bandwidth, a share that grows with the ports and concurrent FL tasks of a server and that NDP keeps inside memory; against such a host, the case for NDP is energy and the memory bandwidth it leaves to the host, not speed. Dense ResNet updates with $K=128$ (6.0 and 13.2\,GB) exceed one 4\,GB cube; the simulator folds the extra addresses onto it, which keeps each block's unit but approximates DRAM row behavior.
 
 \section{Conclusion}
-Aligning each client's buffer to the unit stride and having each NDP core aggregate only its own unit's blocks keeps FL aggregation inside memory, with no reorganization, no copies, one DMA transfer per client and no need to know $K$. With 64 NDP cores, \name{} uses \textcolor{red}{[15a]} less energy than a host on the same memory and is 2.0--2.4$\times$ faster than that host and 1.3--1.8$\times$ faster than client-major NDP with contiguous ranges; an index-interleaved placement adds a smaller gain at 64 cores. Client-major remains faster for fold-on-arrival, and the host for sparse updates that fit in its caches.
+Aligning each client's buffer to the unit stride and having each NDP core aggregate only its own unit's blocks keeps FL aggregation inside memory, with no reorganization, no copies, one DMA transfer per client and no need to know $K$. With 64 NDP cores, \name{} uses 32--36\% less energy than a host on the same memory and is 2.0--2.4$\times$ faster than that host and 1.3--1.8$\times$ faster than client-major NDP with contiguous ranges; an index-interleaved placement adds a smaller gain at 64 cores. Client-major remains faster for fold-on-arrival, and the host for sparse updates that fit in its caches.
 
 \begin{thebibliography}{22}
 \bibitem{fedavg}

@@ -685,3 +685,8 @@ not guaranteed to run on core t.
   separates traversal from placement and reports where AlignAgg loses; conclusion adds "no
   reorganization, no copies, one DMA transfer per client and no need to know K". Intro's duplicate
   passage shortened to one sentence. 4 pages, no overfull lines. [15a] placeholders still open.
+- **Step 15a done (22 Dec):** energy of AlignAgg (ndp_cmv) for 27 + 3 runs (`results/cmv_energy.csv`).
+  64 cores: 32.5-35.8% less than the 16-core HMC host, 6.3-8.5% less than CM; within 0.5% of
+  AlignAgg-I. Letter: [15a] placeholders replaced by "32-36%", Table II energy columns now
+  AlignAgg's, IV-B energy sentences now AlignAgg (133.71 mJ, 64% less at 25 pJ/bit). 4 pages.
+  Next: Step 15b (what limits NDP).

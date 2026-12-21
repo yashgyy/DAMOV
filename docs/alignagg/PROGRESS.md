@@ -587,3 +587,8 @@ not guaranteed to run on core t.
   no undefined references, all 23 references cited.
 - Abstract energy sentence now "than the host on that memory" (matches Table II, 16-core HMC host;
   vs the 64-core host the range would be 33-36%).
+- Retargeted to IEEE Computer Architecture Letters (CAL): `paper/cal/main.tex` / `main.pdf` (4 pages).
+  Changes from `paper/esl/`: CAL template packages (algorithmic, algorithm, verbatim, bm), running
+  header "IEEE Computer Architecture Letters", ESL venue-fit sentence removed from the introduction.
+  Content and numbers otherwise identical. The ESL version is kept unchanged in `paper/esl/`.
+  Plan: CAL letter first, extended version (with in-DRAM aggregation ideas) to HPDC, citing the letter.

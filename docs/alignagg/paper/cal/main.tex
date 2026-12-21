@@ -32,7 +32,7 @@
 \maketitle
 
 \begin{abstract}
-The aggregation step of federated learning (FL) reads every client update from memory to compute one multiply-add per word, so on a host it is bound by memory access and spends most of its energy moving data through the memory channel and caches. We show that when near-data processing (NDP) units share one interleaved address space, partitioning this work among them costs nothing: if each client's buffer is aligned to the stride of the interleaving, block $b$ of every client lies in the same NDP unit, and each core aggregates only its own unit's blocks, with no copies, one DMA transfer per client and no need to know the number of clients in advance. We propose \name{}, server-side FL aggregation built on this alignment, with rules for fewer cores than units, streaming (fold-on-arrival) and sparse (top-$k$) updates, and an optional index-interleaved placement. In DAMOV-SIM, with 64 NDP cores in 3D-stacked memory and dense updates from 8 to 128 clients, \name{} uses 32--36\% less energy than a host on the same memory and aggregates 2.0--2.4$\times$ faster than that host and 1.3--1.8$\times$ faster than NDP that splits the parameters contiguously among cores. Results for sparse and streaming updates are mixed.
+The aggregation step of federated learning (FL) reads every client update from memory to compute one multiply-add per word, so on a host it is bound by memory access and spends most of its energy moving data through the memory channel and caches. We show that when near-data processing (NDP) units share one interleaved address space, partitioning this work among them costs nothing: if each client's buffer is aligned to the stride of the interleaving, block $b$ of every client lies in the same NDP unit, and each core aggregates only its own unit's blocks, with no copies, one DMA transfer per client and no need to know the number of clients in advance. We propose \name{}, server-side FL aggregation built on this alignment, with rules for fewer cores than units, streaming (fold-on-arrival) and sparse (top-$k$) updates. In DAMOV-SIM, with 64 NDP cores in 3D-stacked memory and dense updates from 8 to 128 clients, \name{} uses 32--36\% less energy than a host on the same memory and aggregates 2.0--2.4$\times$ faster than that host and 1.3--1.8$\times$ faster than NDP that splits the parameters contiguously among cores. Results for sparse and streaming updates are mixed.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -133,7 +133,7 @@ Fig.~\ref{fig:scaling} shows the speedup for dense updates with ResNet-18 and $K
 \begin{figure}[t]
 \centering
 \begin{tikzpicture}
-\begin{axis}[width=\columnwidth,height=2.4cm,xmode=log,log basis x=2,xmin=1,xmax=64,
+\begin{axis}[width=\columnwidth,height=3.0cm,xmode=log,log basis x=2,xmin=1,xmax=64,
   ymode=log,log basis y=2,ymin=0.25,ymax=64,
   xtick={1,4,16,64},xticklabels={1,4,16,64},
   ytick={0.25,1,4,16,64},yticklabels={0.25,1,4,16,64},
@@ -194,7 +194,7 @@ Fig.~\ref{fig:variants} compares the update types at 64 cores. For top-$k$ updat
 \begin{figure}[t]
 \centering
 \begin{tikzpicture}
-\begin{axis}[ybar,width=\columnwidth,height=2.2cm,bar width=4.5pt,ymin=0,ymax=52,
+\begin{axis}[ybar,width=\columnwidth,height=2.7cm,bar width=4.5pt,ymin=0,ymax=52,
   symbolic x coords={Dense,Top-$k$ 1\%,Top-$k$ 10\%,Fold},xtick=data,
   ylabel={Speedup over 1-core host},
   label style={font=\scriptsize},tick label style={font=\scriptsize},
@@ -238,7 +238,7 @@ Top-$k$ 10\%, 64 & 9.94 & 10.49 & 7.78 & 1.28$\times$ \\
 
 \subsection{Limitations}
 \label{sec:limits}
-\name{} beats the host only with at least one core per unit (Section~IV-A). A 12-channel DDR5-4800 socket (461\,GB/s) streaming the 1.5\,GB of ResNet-18 updates with $K=32$ at full bandwidth would take 3.3\,ms, less than \name{}'s 14.6\,ms at the rated clock. Each 400\,Gb/s port makes host aggregation read 50\,GB/s from DRAM, 11\% of that socket's bandwidth, a share that grows with the ports and FL tasks of a server; against such a host, the case for NDP is energy and the memory bandwidth it leaves to the host, not speed. Our energy omits static power. Charging none to the hosts and taking \name{}'s runtime at the rated clock ($K=32$), its saving holds up to 73\,mW per NDP core against the 16-core host (worst model) and 254\,mW against the DDR estimate. Dense ResNet updates with $K=128$ (6.0 and 13.2\,GB) exceed one 4\,GB cube; the simulator folds the extra addresses onto it, which keeps each block's unit but approximates DRAM row behavior.
+\name{} beats the host only with at least one core per unit (Section~IV-A). A 12-channel DDR5-4800 socket (461\,GB/s) streaming the 1.5\,GB of ResNet-18 updates with $K=32$ at full bandwidth would take 3.3\,ms, less than \name{}'s 14.6\,ms at the rated clock. Each 400\,Gb/s port makes host aggregation read 50\,GB/s from DRAM, 11\% of that socket's bandwidth, a share that grows with the ports and FL tasks of a server; against such a host, the case for NDP is energy and the memory bandwidth it leaves to the host, not speed. Our energy omits static power. Charging none to the hosts and taking \name{}'s runtime at the rated clock ($K=32$), \name{}'s saving holds up to 73\,mW per NDP core against the 16-core host (worst model) and 254\,mW against the DDR estimate. Dense ResNet updates with $K=128$ (6.0 and 13.2\,GB) exceed one 4\,GB cube; the simulator folds the extra addresses onto it, which keeps each block's unit but approximates DRAM row behavior.
 
 \section{Conclusion}
 Aligning each client's buffer to the unit stride and having each NDP core aggregate only its own unit's blocks keeps FL aggregation inside memory, with no copies, one DMA transfer per client and no need to know $K$. With 64 NDP cores, \name{} uses 32--36\% less energy than a host on the same memory and is 2.0--2.4$\times$ faster than that host and 1.3--1.8$\times$ faster than client-major NDP with contiguous ranges; for fold-on-arrival, an index-interleaved placement uses 6--7\% less energy than client-major, which is up to 15\% faster. The host remains faster for sparse updates that fit in its caches.

@@ -755,3 +755,8 @@ not guaranteed to run on core t.
   defined. Freed bandwidth still unmeasured (co-run deferred).
   Cuts for 4 pages: skew list, 87.5%/50% remote, rated range of AlignAgg-I, 3.9 hops, 16-vs-64-core
   host energy clause, "37.9x" for AlignAgg-I, Table III and Fig. 3 captions, Fig. 2/3 heights.
+- **CAL proofread of compiled PDF v8 (21 Dec 2026):** Figs. 2 and 3 had become too flat to read after
+  the round-3 cuts: heights back up to 3.0 cm and 2.7 cm. Abstract: "and an optional
+  index-interleaved placement" dropped (AlignAgg-I is now one of the fold rules, already covered by
+  "rules for ... streaming (fold-on-arrival)"). Limitations: "its saving" -> "AlignAgg's saving"
+  (the antecedent was the rated clock). Still 4 pages, no overfull lines.

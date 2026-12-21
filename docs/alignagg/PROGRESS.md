@@ -791,3 +791,8 @@ not guaranteed to run on core t.
   as the blocks with b mod P = p (strided). Cuts: refs pimprimer and pimml (each cited next to a
   stronger reference), SSE2 sentence, variance sentence merged, contribution (ii) shorter, Fig. 2
   3.8 cm, Fig. 3 3.0 cm. 23 references in first-citation order. 4 pages.
+- **CAL proofread of compiled PDF v11 (21 Dec 2026):** related work "switches [11],[12]; LIFL ..."
+  (was two "and"s in one sentence); abstract "an index-interleaved variant for fold-on-arrival"
+  (was "streaming" twice); Section III "(v) AlignAgg-I, whose sparse runs use the per-unit buckets,
+  AlignAgg (buckets)" (ties the bucket runs to the footnote's (v) count); Fig. 3 bars 8 pt and value
+  labels with less padding (2.09 / 1.89 no longer touch). 4 pages.

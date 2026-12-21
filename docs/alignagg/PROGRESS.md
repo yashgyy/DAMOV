@@ -678,3 +678,10 @@ not guaranteed to run on core t.
   -I 64% less. 133.56 / 206.29 mJ written unrounded. 11% per 400 Gb/s port, grows with ports/tasks.
   DDR5 bound now vs AlignAgg 14.6 ms (rated, ResNet-18 K=32). **Red [15a] placeholders** in the
   abstract and conclusion for AlignAgg's energy: fill after Step 15a. 4 pages, no overfull lines.
+- **CAL letter, simplicity framing (22 Dec):** abstract adds "with no copies, one DMA transfer per
+  client and no need to know the number of clients in advance"; contributions rewritten: (i)
+  deliberately simple unit-local aggregation, "the non-obvious parts are" (ii) round-robin rule for
+  T < P + fold accumulator placement and (iii) client-built sparse buckets, (iv) evaluation that
+  separates traversal from placement and reports where AlignAgg loses; conclusion adds "no
+  reorganization, no copies, one DMA transfer per client and no need to know K". Intro's duplicate
+  passage shortened to one sentence. 4 pages, no overfull lines. [15a] placeholders still open.

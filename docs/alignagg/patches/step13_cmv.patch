@@ -1,0 +1,217 @@
+diff --git a/simulator/scripts/alignagg_configs.sh b/simulator/scripts/alignagg_configs.sh
+index 307867f..bbb9202 100644
+--- a/simulator/scripts/alignagg_configs.sh
++++ b/simulator/scripts/alignagg_configs.sh
+@@ -15,6 +15,7 @@
+ #   ndp_cm     NDP cores, client-major layout
+ #   ndp_aa     NDP cores, ALIGNAGG layout, work chosen by core id
+ #   ndp_cm_io, ndp_aa_io   as ndp_cm, ndp_aa with in-order NDP cores (template_pim_inorder.cfg)
++#   ndp_cmv    NDP cores, client-major buffers walked by vault (layout 2; dense only; review baseline)
+ #
+ # usage (from simulator/): bash scripts/alignagg_configs.sh [options]
+ #   --tag NAME            output folder name (default alignagg)
+@@ -53,6 +54,7 @@ design_info() { # template layout affinity pim
+         ndp_aa)    echo "template_pim_ooo.cfg 1 1 1" ;;
+         ndp_cm_io) echo "template_pim_inorder.cfg 0 0 1" ;;
+         ndp_aa_io) echo "template_pim_inorder.cfg 1 1 1" ;;
++        ndp_cmv)   echo "template_pim_ooo.cfg 2 1 1" ;;
+         *) return 1 ;;
+     esac
+ }
+@@ -120,7 +122,9 @@ IFS=, read -r -a C_LIST <<< "$CORES"
+ IFS=, read -r -a M_LIST <<< "$MODELS"
+ IFS=, read -r -a K_LIST <<< "$CLIENTS"
+ IFS=, read -r -a V_LIST <<< "$VARIANTS"
+-for x in "${D_LIST[@]}"; do design_info "$x" >/dev/null || die "unknown design '$x' (choose from host,host_pref,ndp_cm,ndp_aa,ndp_cm_io,ndp_aa_io)"; done
++for x in "${D_LIST[@]}"; do design_info "$x" >/dev/null || die "unknown design '$x' (choose from host,host_pref,ndp_cm,ndp_aa,ndp_cm_io,ndp_aa_io,ndp_cmv)"; done
++for x in "${D_LIST[@]}"; do [ "$x" != ndp_cmv ] && continue
++    for v in "${V_LIST[@]}"; do [ "$v" = dense ] || die "ndp_cmv supports only --variants dense"; done; done
+ for x in "${M_LIST[@]}"; do model_d "$x" >/dev/null || die "unknown model '$x' (choose from mobilenetv2,resnet18,resnet50,tiny)"; done
+ for x in "${V_LIST[@]}"; do variant_info "$x" >/dev/null || die "unknown variant '$x' (choose from dense,fold2,sparse1,sparse10)"; done
+ for x in "${K_LIST[@]}"; do case "$x" in ''|*[!0-9]*|0) die "bad K '$x'" ;; esac; done
+diff --git a/workloads/fedavg/Makefile b/workloads/fedavg/Makefile
+index 8252382..6dd2e5d 100644
+--- a/workloads/fedavg/Makefile
++++ b/workloads/fedavg/Makefile
+@@ -59,3 +59,22 @@ clean:
+ # Dense with arrival writes (NIC writes charged): kernel v2 plus -DFEDAVG_ARRIVE.
+ fedavg_arrive: fedavg.c
+ 	$(CC) $(CFLAGS) -DFEDAVG_V2 -DFEDAVG_ARRIVE -o $@ $<
++
++# Review baseline (LAYOUT 2): client-major buffers walked with the ALIGNAGG traversal.
++# Same flags as fedavg_v2, under its own name so earlier sweeps' binaries stay untouched.
++fedavg_cmv: fedavg.c
++	$(CC) $(CFLAGS) -DFEDAVG_V2 -o $@ $<
++
++test_cmv: test_cmv.c fedavg.c
++	$(CC) $(CFLAGS) -DFEDAVG_V2 -o $@ $< -lm
++
++# Unit tests, then end to end: layout 2 checksums equal layouts 0 and 1; fold is rejected.
++testcmv: fedavg_cmv test_cmv
++	./test_cmv
++	@for T in 1 4 16 64; do \
++	   A=$$(./fedavg_cmv $$T 0 1000000 8 0 0 | grep -o 'checksum=[0-9.]*'); \
++	   B=$$(./fedavg_cmv $$T 1 1000000 8 0 0 | grep -o 'checksum=[0-9.]*'); \
++	   C=$$(./fedavg_cmv $$T 2 1000000 8 0 0 | grep -o 'checksum=[0-9.]*'); \
++	   [ -n "$$A" ] && [ "$$A" = "$$B" ] && [ "$$A" = "$$C" ] || { echo "CMV END-TO-END: T=$$T $$A $$B $$C"; exit 1; }; done; \
++	 if ./fedavg_cmv 4 2 1000 8 0 1 2 > /dev/null 2>&1; then echo "CMV: layout 2 with fold not rejected"; exit 1; fi; \
++	 echo "CMV END-TO-END: layout 2 checksums equal layouts 0 and 1 (1/4/16/64 threads); fold rejected"
+diff --git a/workloads/fedavg/fedavg.c b/workloads/fedavg/fedavg.c
+index 8ea9fd2..87ef7b0 100644
+--- a/workloads/fedavg/fedavg.c
++++ b/workloads/fedavg/fedavg.c
+@@ -33,7 +33,10 @@
+ #define BLOCK_W     (BLOCK_BYTES / sizeof(float))   /* 64 floats per block  */
+ #define ALIGN_BYTES (P * BLOCK_BYTES)         /* 8 KB: one block per vault   */
+ 
+-enum { LAYOUT_CLIENT_MAJOR = 0, LAYOUT_ALIGNAGG = 1 };
++/* LAYOUT_CM_VAULT: client-major buffers (8 KB-aligned and padded, so block b of
++ * every client is already in vault b % P) walked with the ALIGNAGG traversal. It
++ * separates the work assignment from Eq. 2. Dense only. */
++enum { LAYOUT_CLIENT_MAJOR = 0, LAYOUT_ALIGNAGG = 1, LAYOUT_CM_VAULT = 2 };
+ enum { AFFINITY_THREAD_ID = 0, AFFINITY_CORE_ID = 1 };
+ enum { VARIANT_DENSE = 0, VARIANT_FOLD = 1, VARIANT_SPARSE = 2 };
+ 
+@@ -507,7 +510,7 @@ static inline void fedavg_sparse_ex(float *w, const pair_t *cm, const sparse_buc
+ #ifndef FEDAVG_NO_MAIN
+ int main(int argc, char **argv) {
+     if (argc < 5) {
+-        fprintf(stderr, "usage: %s THREADS LAYOUT(0=client-major,1=alignagg) D K "
++        fprintf(stderr, "usage: %s THREADS LAYOUT(0=client-major,1=alignagg,2=cm-vault) D K "
+                         "[AFFINITY(0=thread id,1=core id)] "
+                         "[VARIANT(0=dense,1=fold,2=sparse)] [PARAM]\n"
+                         "  PARAM: fold = client slots S (default 2); "
+@@ -530,13 +533,19 @@ int main(int argc, char **argv) {
+         fprintf(stderr, "VARIANT must be 0, 1 or 2\n");
+         return 1;
+     }
++    if (layout < LAYOUT_CLIENT_MAJOR || layout > LAYOUT_CM_VAULT ||
++        (layout == LAYOUT_CM_VAULT && variant != VARIANT_DENSE)) {
++        fprintf(stderr, "LAYOUT must be 0, 1 or 2 (2 only with the dense variant)\n");
++        return 1;
++    }
+ 
+     size_t nblk = padded_blocks(d);
+     size_t dp   = nblk * BLOCK_W;
+     omp_set_num_threads(T);
+     static const char *vname[] = {"dense", "fold", "sparse"};
+     printf("fedavg: layout=%s variant=%s T=%d d=%zu (padded %zu) K=%zu affinity=%s\n",
+-           layout == LAYOUT_ALIGNAGG ? "alignagg" : "client-major", vname[variant],
++           layout == LAYOUT_ALIGNAGG ? "alignagg" :
++           layout == LAYOUT_CM_VAULT ? "cm-vault" : "client-major", vname[variant],
+            T, d, dp, K, affinity == AFFINITY_CORE_ID ? "core-id" : "thread-id");
+ 
+     float *alpha = malloc(K * sizeof(float));
+@@ -590,8 +599,8 @@ int main(int argc, char **argv) {
+     zsim_roi_end();
+     double t1 = omp_get_wtime();
+ 
+-    /* Affinity report (not measured). Only ALIGNAGG depends on it. */
+-    if (layout == LAYOUT_ALIGNAGG) {
++    /* Affinity report (not measured). ALIGNAGG and cm-vault depend on it. */
++    if (layout != LAYOUT_CLIENT_MAJOR) {
+         int migrated = 0;
+         int ok = affinity_ok(slot_begin, core_end, T, &migrated);
+         printf("slot map (thread:slot):");
+diff --git a/workloads/fedavg/test_cmv.c b/workloads/fedavg/test_cmv.c
+new file mode 100644
+index 0000000..fac3ed5
+--- /dev/null
++++ b/workloads/fedavg/test_cmv.c
+@@ -0,0 +1,96 @@
++/*
++ * test_cmv.c: unit tests for LAYOUT_CM_VAULT (client-major buffers walked with
++ * the ALIGNAGG traversal; review baseline). Build and run: make testcmv
++ */
++#include <math.h>
++
++/* Record which slot aggregated each block, and how many times. */
++static int *g_owner;
++static int *g_count;
++#define FEDAVG_ON_BLOCK(s, b) do {                 \
++        g_owner[(b)] = (s);                        \
++        _Pragma("omp atomic") g_count[(b)]++;      \
++    } while (0)
++
++#define FEDAVG_NO_MAIN
++#include "fedavg.c"
++
++static int g_fail = 0, g_pass = 0;
++#define CHECK(cond, ...) do {                                        \
++        if (cond) { g_pass++; }                                      \
++        else { g_fail++; printf("  FAIL %s:%d: ", __FILE__, __LINE__); \
++               printf(__VA_ARGS__); printf("\n"); }                  \
++    } while (0)
++
++/* C1: with 8 KB-aligned, padded client buffers, every client's block b is in
++ *     vault b % P (this is why the client-major baseline is already vault-aligned). */
++static void test_cm_vault_locality(void) {
++    printf("C1 client-major operands are vault-aligned\n");
++    size_t ds[] = {1000, 65536, 1000000};
++    size_t Ks[] = {1, 8, 32, 128};
++    for (size_t i = 0; i < 3; i++)
++        for (size_t j = 0; j < 4; j++) {
++            size_t nblk = padded_blocks(ds[i]), dp = nblk * BLOCK_W, bad = 0;
++            for (size_t k = 0; k < Ks[j]; k++)
++                for (size_t b = 0; b < nblk; b++)
++                    if (vault_of(block_off(b, k, Ks[j], dp, LAYOUT_CM_VAULT) * sizeof(float)) != b % P) bad++;
++            CHECK(bad == 0, "d=%zu K=%zu: %zu operand blocks outside vault b %% P", ds[i], Ks[j], bad);
++        }
++}
++
++/* C2: each block is aggregated exactly once, by a slot that serves its vault. */
++static void test_traversal(void) {
++    printf("C2 traversal: every block once, by a slot of its vault\n");
++    int Ts[] = {1, 4, 16, 32, 64};
++    size_t d = 200000, K = 4, nblk = padded_blocks(d), dp = nblk * BLOCK_W;
++    float *U = xalloc(K * dp * sizeof(float)), *w = xalloc(dp * sizeof(float));
++    float *alpha = malloc(K * sizeof(float));
++    make_alpha(alpha, K);
++    fedavg_place(U, K, nblk, dp, LAYOUT_CM_VAULT);
++    g_owner = calloc(nblk, sizeof(int)); g_count = calloc(nblk, sizeof(int));
++    for (int i = 0; i < 5; i++) {
++        int T = Ts[i];
++        memset(g_count, 0, nblk * sizeof(int));
++        fedavg_aggregate_ex(w, U, alpha, K, nblk, dp, T, LAYOUT_CM_VAULT, AFFINITY_THREAD_ID, NULL, NULL);
++        size_t twice = 0, wrong = 0;
++        for (size_t b = 0; b < nblk; b++) {
++            if (g_count[b] != 1) twice++;
++            int s = g_owner[b];
++            int ok = (T >= P) ? ((size_t)(s % P) == b % P) : ((b % P) % (size_t)T == (size_t)s);
++            if (!ok) wrong++;
++        }
++        CHECK(twice == 0, "T=%d: %zu blocks not aggregated exactly once", T, twice);
++        CHECK(wrong == 0, "T=%d: %zu blocks aggregated by a slot of another vault", T, wrong);
++    }
++    free(U); free(w); free(alpha); free(g_owner); free(g_count);
++}
++
++/* C3: the result equals client-major's bit for bit (same per-index summation order). */
++static void test_result(void) {
++    printf("C3 result equals client-major\n");
++    int Ts[] = {1, 4, 16, 64};
++    size_t d = 300001, K = 8, nblk = padded_blocks(d), dp = nblk * BLOCK_W;
++    float *U0 = xalloc(K * dp * sizeof(float)), *U2 = xalloc(K * dp * sizeof(float));
++    float *w0 = xalloc(dp * sizeof(float)), *w2 = xalloc(dp * sizeof(float));
++    float *alpha = malloc(K * sizeof(float));
++    make_alpha(alpha, K);
++    fedavg_place(U0, K, nblk, dp, LAYOUT_CLIENT_MAJOR);
++    fedavg_place(U2, K, nblk, dp, LAYOUT_CM_VAULT);
++    CHECK(memcmp(U0, U2, K * dp * sizeof(float)) == 0, "placement differs from client-major");
++    g_owner = calloc(nblk, sizeof(int)); g_count = calloc(nblk, sizeof(int));
++    for (int i = 0; i < 4; i++) {
++        memset(w0, 0, dp * sizeof(float)); memset(w2, 0, dp * sizeof(float));
++        fedavg_aggregate_ex(w0, U0, alpha, K, nblk, dp, Ts[i], LAYOUT_CLIENT_MAJOR, AFFINITY_THREAD_ID, NULL, NULL);
++        fedavg_aggregate_ex(w2, U2, alpha, K, nblk, dp, Ts[i], LAYOUT_CM_VAULT, AFFINITY_THREAD_ID, NULL, NULL);
++        CHECK(memcmp(w0, w2, dp * sizeof(float)) == 0, "T=%d: result differs from client-major", Ts[i]);
++    }
++    free(U0); free(U2); free(w0); free(w2); free(alpha); free(g_owner); free(g_count);
++}
++
++int main(void) {
++    test_cm_vault_locality();
++    test_traversal();
++    test_result();
++    printf("%d checks, %d failed\n", g_pass + g_fail, g_fail);
++    return g_fail != 0;
++}

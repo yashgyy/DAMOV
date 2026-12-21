@@ -59,3 +59,22 @@ clean:
 # Dense with arrival writes (NIC writes charged): kernel v2 plus -DFEDAVG_ARRIVE.
 fedavg_arrive: fedavg.c
 	$(CC) $(CFLAGS) -DFEDAVG_V2 -DFEDAVG_ARRIVE -o $@ $<
+
+# Review baseline (LAYOUT 2): client-major buffers walked with the ALIGNAGG traversal.
+# Same flags as fedavg_v2, under its own name so earlier sweeps' binaries stay untouched.
+fedavg_cmv: fedavg.c
+	$(CC) $(CFLAGS) -DFEDAVG_V2 -o $@ $<
+
+test_cmv: test_cmv.c fedavg.c
+	$(CC) $(CFLAGS) -DFEDAVG_V2 -o $@ $< -lm
+
+# Unit tests, then end to end: layout 2 checksums equal layouts 0 and 1; fold is rejected.
+testcmv: fedavg_cmv test_cmv
+	./test_cmv
+	@for T in 1 4 16 64; do \
+	   A=$$(./fedavg_cmv $$T 0 1000000 8 0 0 | grep -o 'checksum=[0-9.]*'); \
+	   B=$$(./fedavg_cmv $$T 1 1000000 8 0 0 | grep -o 'checksum=[0-9.]*'); \
+	   C=$$(./fedavg_cmv $$T 2 1000000 8 0 0 | grep -o 'checksum=[0-9.]*'); \
+	   [ -n "$$A" ] && [ "$$A" = "$$B" ] && [ "$$A" = "$$C" ] || { echo "CMV END-TO-END: T=$$T $$A $$B $$C"; exit 1; }; done; \
+	 if ./fedavg_cmv 4 2 1000 8 0 1 2 > /dev/null 2>&1; then echo "CMV: layout 2 with fold not rejected"; exit 1; fi; \
+	 echo "CMV END-TO-END: layout 2 checksums equal layouts 0 and 1 (1/4/16/64 threads); fold rejected"

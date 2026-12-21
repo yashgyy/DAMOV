@@ -33,7 +33,10 @@
 #define BLOCK_W     (BLOCK_BYTES / sizeof(float))   /* 64 floats per block  */
 #define ALIGN_BYTES (P * BLOCK_BYTES)         /* 8 KB: one block per vault   */
 
-enum { LAYOUT_CLIENT_MAJOR = 0, LAYOUT_ALIGNAGG = 1 };
+/* LAYOUT_CM_VAULT: client-major buffers (8 KB-aligned and padded, so block b of
+ * every client is already in vault b % P) walked with the ALIGNAGG traversal. It
+ * separates the work assignment from Eq. 2. Dense only. */
+enum { LAYOUT_CLIENT_MAJOR = 0, LAYOUT_ALIGNAGG = 1, LAYOUT_CM_VAULT = 2 };
 enum { AFFINITY_THREAD_ID = 0, AFFINITY_CORE_ID = 1 };
 enum { VARIANT_DENSE = 0, VARIANT_FOLD = 1, VARIANT_SPARSE = 2 };
 
@@ -507,7 +510,7 @@ static inline void fedavg_sparse_ex(float *w, const pair_t *cm, const sparse_buc
 #ifndef FEDAVG_NO_MAIN
 int main(int argc, char **argv) {
     if (argc < 5) {
-        fprintf(stderr, "usage: %s THREADS LAYOUT(0=client-major,1=alignagg) D K "
+        fprintf(stderr, "usage: %s THREADS LAYOUT(0=client-major,1=alignagg,2=cm-vault) D K "
                         "[AFFINITY(0=thread id,1=core id)] "
                         "[VARIANT(0=dense,1=fold,2=sparse)] [PARAM]\n"
                         "  PARAM: fold = client slots S (default 2); "
@@ -530,13 +533,19 @@ int main(int argc, char **argv) {
         fprintf(stderr, "VARIANT must be 0, 1 or 2\n");
         return 1;
     }
+    if (layout < LAYOUT_CLIENT_MAJOR || layout > LAYOUT_CM_VAULT ||
+        (layout == LAYOUT_CM_VAULT && variant != VARIANT_DENSE)) {
+        fprintf(stderr, "LAYOUT must be 0, 1 or 2 (2 only with the dense variant)\n");
+        return 1;
+    }
 
     size_t nblk = padded_blocks(d);
     size_t dp   = nblk * BLOCK_W;
     omp_set_num_threads(T);
     static const char *vname[] = {"dense", "fold", "sparse"};
     printf("fedavg: layout=%s variant=%s T=%d d=%zu (padded %zu) K=%zu affinity=%s\n",
-           layout == LAYOUT_ALIGNAGG ? "alignagg" : "client-major", vname[variant],
+           layout == LAYOUT_ALIGNAGG ? "alignagg" :
+           layout == LAYOUT_CM_VAULT ? "cm-vault" : "client-major", vname[variant],
            T, d, dp, K, affinity == AFFINITY_CORE_ID ? "core-id" : "thread-id");
 
     float *alpha = malloc(K * sizeof(float));
@@ -590,8 +599,8 @@ int main(int argc, char **argv) {
     zsim_roi_end();
     double t1 = omp_get_wtime();
 
-    /* Affinity report (not measured). Only ALIGNAGG depends on it. */
-    if (layout == LAYOUT_ALIGNAGG) {
+    /* Affinity report (not measured). ALIGNAGG and cm-vault depend on it. */
+    if (layout != LAYOUT_CLIENT_MAJOR) {
         int migrated = 0;
         int ok = affinity_ok(slot_begin, core_end, T, &migrated);
         printf("slot map (thread:slot):");

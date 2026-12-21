@@ -6662,3 +6662,46 @@ grep -h 'rated memory clock' zsim_stats/r_*/*/64/*.log | sort | uniq -c
 
 Result: ALIGNAGG 2.55-2.83x vs the HMC host, 6.1-6.4x vs DDR4 (DDR4 host at 94% of 19.2 GB/s),
 1.80-1.93x vs client-major; energy unchanged; with arrival writes 0.41-0.42 Tb/s (one 400 Gb/s port).
+
+## Step 13: Aligned client-major baseline (`ndp_cmv`, CAL review issue 1)
+
+**Why.** Our client-major buffers are allocated 8 kB-aligned (`posix_memalign(..., P*B)`) and padded
+to whole rows of P blocks (`dp = padded_blocks(d) * 64`), so block b of every client is already in
+vault b mod P. Client-major is 96.9% remote only because each thread takes a contiguous range of
+blocks, which cycles through all vaults. ALIGNAGG vs client-major therefore mixes two effects:
+(a) the work assignment (each core walks only its vault's blocks) and (b) Eq. 2's order inside a
+vault (the K copies of a block are adjacent; in client-major they are a whole client buffer apart).
+The new layout 2 (`cm-vault`) keeps the client-major buffers and uses ALIGNAGG's traversal, so
+ALIGNAGG vs `ndp_cmv` isolates (b), and `ndp_cmv` vs `ndp_cm` isolates (a).
+
+**Code** (`docs/alignagg/patches/step13_cmv.patch`; apply from `/DAMOV` with `patch -p1`):
+- `workloads/fedavg/fedavg.c`: `LAYOUT_CM_VAULT = 2` in the layout enum. No kernel change is needed:
+  `block_off` already gives client-major offsets for any layout other than ALIGNAGG, and
+  `fedavg_aggregate_ex` uses the vault traversal for any layout other than client-major. `main`
+  accepts layout 2 only with the dense variant, prints `layout=cm-vault`, and runs the affinity
+  check for it.
+- `workloads/fedavg/Makefile`: binary `fedavg_cmv` (same flags as `fedavg_v2`, separate name so the
+  binaries of earlier sweeps stay untouched), `test_cmv`, and target `testcmv`.
+- `workloads/fedavg/test_cmv.c`: C1 every client's block b is in vault b mod P (K = 1/8/32/128);
+  C2 every block aggregated once, by a slot of its vault (T = 1/4/16/32/64); C3 placement and
+  result bit-identical to client-major (T = 1/4/16/64). 27 checks.
+- `simulator/scripts/alignagg_configs.sh`: design `ndp_cmv` = `template_pim_ooo.cfg`, layout 2,
+  core-id affinity, PIM; refuses any variant other than dense.
+
+**Tests** (from `/DAMOV/workloads/fedavg`): `make testcmv` must print `27 checks, 0 failed` and
+`CMV END-TO-END: layout 2 checksums equal layouts 0 and 1 (1/4/16/64 threads); fold rejected`.
+Planted bug (layout 2 routed to the client-major traversal): caught, 4 failures.
+
+**Runs.** Dense, 3 models x K = 8/32/128 x 4/16/64 cores (27 runs; compare with `ndp_cm` and
+`ndp_aa` in `results/final_results.csv`), plus the K = 32, 64-core cases at the rated clock (3 runs;
+compare with `results/rated_raw.txt`):
+
+```bash
+cd /DAMOV/simulator
+bash scripts/alignagg_configs.sh --tag cmv --designs ndp_cmv --cores 4,16,64 --clients 8,32,128 --variants dense --fedavg /DAMOV/workloads/fedavg/fedavg_cmv
+bash scripts/alignagg_configs.sh --tag r_cmv --designs ndp_cmv --cores 64 --clients 32 --variants dense --fedavg /DAMOV/workloads/fedavg/fedavg_cmv
+sed -i 's/^\([[:space:]]*\)ramulatorConfig = \(.*\)$/&\n\1ratedMemClock = true;/' config_files/r_cmv/*/64/*.cfg
+```
+
+Report cycles, remote fraction and the Ramulator row statistics (`row_hits`, `row_misses`,
+`row_conflicts`) for `ndp_cmv`, and the same statistics for `ndp_cm` and `ndp_aa` of the main sweep.

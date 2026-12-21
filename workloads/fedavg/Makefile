@@ -78,3 +78,17 @@ testcmv: fedavg_cmv test_cmv
 	   [ -n "$$A" ] && [ "$$A" = "$$B" ] && [ "$$A" = "$$C" ] || { echo "CMV END-TO-END: T=$$T $$A $$B $$C"; exit 1; }; done; \
 	 if ./fedavg_cmv 4 2 1000 8 0 1 2 > /dev/null 2>&1; then echo "CMV: layout 2 with fold not rejected"; exit 1; fi; \
 	 echo "CMV END-TO-END: layout 2 checksums equal layouts 0 and 1 (1/4/16/64 threads); fold rejected"
+
+# Step 16 (LAYOUT 3): as fedavg_cmv, but the client stride is an odd number of 8 KB slots.
+fedavg_odd: fedavg.c
+	$(CC) $(CFLAGS) -DFEDAVG_V2 -o $@ $<
+
+# MobileNetV2 size (1712 slots per client, even): layout 3 must add one slot and match layout 0.
+testodd: fedavg_odd
+	@for T in 1 4 16 64; do \
+	   A=$$(./fedavg_odd $$T 0 3504872 8 0 0 | grep -o 'checksum=[0-9.]*'); \
+	   C=$$(./fedavg_odd $$T 3 3504872 8 0 0 | grep -o 'checksum=[0-9.]*'); \
+	   [ -n "$$A" ] && [ "$$A" = "$$C" ] || { echo "ODD: T=$$T $$A $$C"; exit 1; }; done; \
+	 ./fedavg_odd 4 3 3504872 8 0 0 | grep -q 'padded 3508224' || { echo "ODD: stride not padded"; exit 1; }; \
+	 if ./fedavg_odd 4 3 1000 8 0 1 2 > /dev/null 2>&1; then echo "ODD: layout 3 with fold not rejected"; exit 1; fi; \
+	 echo "ODD: layout 3 checksums equal layout 0 (1/4/16/64 threads); stride 1713 slots; fold rejected"

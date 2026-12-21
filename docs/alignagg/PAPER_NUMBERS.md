@@ -258,3 +258,13 @@ cores without prefetcher) and vs client-major at 64 cores (`final_energy.csv`):
 Range 32.5-35.8% ("32-36%"); AlignAgg and AlignAgg-I differ by under 0.5%. ResNet-18 K = 32: AlignAgg
 127.7 mJ DRAM of 133.71; at 25 pJ/bit DDR the host uses 371.6 mJ, AlignAgg 64.0% less.
 Rated clock (r_cmv): 40.50 / 134.23 / 292.44 mJ (MobileNetV2 / ResNet-18 / ResNet-50, K = 32).
+
+## Static power break-even (CAL round 2)
+Extra static power that would erase AlignAgg's energy saving vs the 16-core host on HMC, none charged
+to the host: dE = E_AA x r / (1 - r), P = dE / (64 x T_AA), T_AA = cycles / 2.4 GHz.
+| model | K = 8 / 32 / 128 (mW per NDP core) |
+|---|---|
+| MobileNetV2 | 102 / 128 / 121 |
+| ResNet-18 | 115 / 143 / 152 |
+| ResNet-50 | 112 / 120 / 133 |
+Vs the DDR estimate (371.6 mJ) at DDR5 speed: (371.6 - 134.2) / (64 x 14.6 ms) = 254 mW per core.

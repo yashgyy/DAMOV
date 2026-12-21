@@ -709,3 +709,20 @@ not guaranteed to run on core t.
   in-order sentence says it was run for AlignAgg-I; "(iv) the same client buffers, aligned";
   "The non-obvious parts are" -> "Beyond this". 4 pages, no overfull lines. Ready to submit
   after the venue checks (review mode, page rules, "Manuscript received" line, artifact link).
+- **CAL review round 2 (21 Dec 2026), text fixes:** in-order sentence names AlignAgg-I ("we ran ...
+  only with AlignAgg-I"); Table III column "Rules" (caption: AlignAgg-I for dense and fold), dense
+  64-core row dropped (at T >= P the v1 and rules traversals are the same code path, so 5.74-5.88 vs
+  5.91 was noise), v1 note "matters only with fewer cores than units"; footnote lists the 30 AlignAgg
+  runs (dense, 4-64 cores, 27; rated, 3). Novelty: abstract leads with "when NDP units share one
+  interleaved address space, partitioning this work costs nothing"; contribution (i) drops
+  "deliberately simple"; related work adds PIM-Opt (averages across UPMEM DPUs within one training
+  job, through the host) and the private-memory contrast (UPMEM host must split every update, one
+  more copy per round). Static power bound replaces "runs 4.4x longer": with no static power charged
+  to the hosts, the saving holds up to 100 mW per NDP core vs the 16-core HMC host (range 102-152 mW
+  over the 9 configs) and 250 mW vs the DDR estimate at DDR5 speed ((371.6-134.2) mJ / (64 x 14.6 ms)).
+  Cuts to stay at 4 pages: "Our hosts run SSE2 code" (in Section III already), the AlignAgg-I clause
+  at the end of related work. 4 pages, no overfull lines.
+- **Step 16 (pending runs):** AlignAgg-I's gain explained as bank parallelism (see guide Step 16):
+  MobileNetV2 and ResNet-50 client strides are multiples of 8 slots, so all K copies of a block share
+  one bank; ResNet-18 uses two. Layout 3 / `ndp_cmo` (odd stride) tests it. Code, `make testodd` and
+  `make testcmv` pass here. Open: co-running experiment for the freed-bandwidth claim (not started).

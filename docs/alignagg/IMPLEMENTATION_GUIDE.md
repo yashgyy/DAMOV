@@ -6747,3 +6747,47 @@ host's measured cache energy. ResNet-18, K = 32, 16-core host: 24.84 M requests 
 At DAMOV's 12 pJ/bit (HMC: 2 array + 8 logic + 2 link) the host uses 206.3 mJ (ALIGNAGG 133.6 mJ,
 35% less). At 25 pJ/bit, the DDRx figure of Salami et al. (DATE 2021, arXiv 2101.00969; HBM about 7),
 DRAM is 317.9 mJ and the host 371.6 mJ, so ALIGNAGG uses 64% less. The letter can give 35-64%.
+
+## Step 16: Where AlignAgg-I's gain comes from (bank stagger, CAL review round 2, item 2)
+
+**Hypothesis.** Ramulator's HMC mapping is RoCoBaVa: byte-address bits 8-12 pick the vault, bits
+13-15 the bank (bank group x bank, 8 per vault), higher bits column and row. In AlignAgg (layout 2)
+client k's copy of block b sits k x (dp / 8 kB) slots after client 0's, so its bank is
+(slot_b + k x s) mod 8 with s = (padded blocks / 32) mod 8:
+
+| model | slots per client | s | banks used by the K copies | AlignAgg-I / AlignAgg, 64 cores, K = 8 / 32 / 128 |
+|---|---|---|---|---|
+| MobileNetV2 | 1712 | 0 | 1 | 0.93 / 1.08 / 1.25 |
+| ResNet-18 | 5708 | 4 | 2 | 1.02 / 1.00 / 0.99 |
+| ResNet-50 | 12480 | 0 | 1 | 1.01 / 1.15 / 1.13 |
+
+AlignAgg-I places the K copies in consecutive slots, so they rotate over all 8 banks. The models
+where AlignAgg-I gains are exactly those whose K copies share one bank. With about 1.6 requests in
+flight per vault (Step 15b), two banks are nearly enough, which would explain ResNet-18.
+
+**Test.** Layout 3 (`cm-vault-odd`, design `ndp_cmo`) is layout 2 with the client stride padded to
+an odd number of slots (one extra 8 kB slot when the count is even: 1713 / 5709 / 12481). The
+copies then rotate over all 8 banks, like AlignAgg-I, while keeping one contiguous buffer per
+client. Prediction: `ndp_cmo` matches `ndp_aa` (AlignAgg-I) for MobileNetV2 and ResNet-50 at K = 32
+and 128, and changes little for ResNet-18 at DAMOV clocking.
+
+**Code.**
+- `workloads/fedavg/fedavg.c`: `LAYOUT_CMV_ODD = 3`; `main` adds one slot to `dp` when
+  `(nblk / P)` is even, accepts layout 3 only with dense, prints `layout=cm-vault-odd`.
+- `workloads/fedavg/Makefile`: binary `fedavg_odd`, target `testodd`.
+- `simulator/scripts/alignagg_configs.sh`: design `ndp_cmo` = `template_pim_ooo.cfg`, layout 3.
+
+**Test** (from `/DAMOV/workloads/fedavg`): `make testodd` prints `ODD: layout 3 checksums equal
+layout 0 (1/4/16/64 threads); stride 1713 slots; fold rejected`; `make testcmv` still passes.
+
+**Runs** (30, same set as Step 14):
+
+```bash
+cd /DAMOV/simulator
+bash scripts/alignagg_configs.sh --tag cmo --designs ndp_cmo --cores 4,16,64 --clients 8,32,128 --variants dense --fedavg /DAMOV/workloads/fedavg/fedavg_odd
+bash scripts/alignagg_configs.sh --tag r_cmo --designs ndp_cmo --cores 64 --clients 32 --variants dense --fedavg /DAMOV/workloads/fedavg/fedavg_odd
+sed -i 's/^\([[:space:]]*\)ramulatorConfig = \(.*\)$/&\n\1ratedMemClock = true;/' config_files/r_cmo/*/64/*.cfg
+```
+
+If confirmed, AlignAgg with the odd stride becomes the main design (Table II, Fig. 2, energy are
+re-read from `cmo`), and AlignAgg-I remains only as the placement fold-on-arrival needs.

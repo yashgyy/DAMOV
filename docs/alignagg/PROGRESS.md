@@ -733,3 +733,25 @@ not guaranteed to run on core t.
   conclusion: "an index-interleaved placement serves fold-on-arrival". Step 16 runs not done; code
   reverted (fedavg.c, Makefile, .gitignore, alignagg_configs.sh back to Step 15). Co-run experiment
   deferred. 4 pages.
+- **CAL review round 3 (21 Dec 2026):**
+  1. Static power: one runtime (rated clock, K = 32) for both limits: 73 / 78 / 75 mW per NDP core vs
+     the 16-core host (MobileNetV2 / ResNet-18 / ResNet-50), letter gives the worst, 73 mW; DDR
+     estimate (371.6 - 134.2) / (64 x 14.58 ms) = 254 mW. (Earlier 100 mW mixed DAMOV-clock runtime.)
+     Not run: K = 8 at the rated clock (DAMOV-clock K = 8 is the smallest margin, 102 mW; scaled by
+     the K = 32 rated/DAMOV time ratio 1.75 it would be about 58 mW).
+  2. Fold: both NDP layouts keep S ring slots (fold_slots), so the (K+1)/(S+1) saving is shared;
+     AlignAgg-I fold uses 6.4-7.3% less energy than client-major fold (final_energy.csv, 64 cores,
+     9 cases) while CM is 1.06-1.15x faster; network modelled without contention. Sentence added that
+     NDP cores, not a NIC, write the arriving updates. Conclusion updated.
+  3. "its speedup over AlignAgg is 0.93-1.25x".
+  4. Contributions: (i) unit-local aggregation; (ii) rules (round-robin, AlignAgg-I accumulator
+     placement, sparse buckets); (iii) evaluation. "Beyond this" removed.
+  5. Fig. 2: AlignAgg has no 1-core point (the 1-core point is AlignAgg-I); caption says AlignAgg was
+     run with 4-64 cores.
+  Open items: "PB-aligned in physical memory, which huge pages provide without contiguity across
+  pages"; secure aggregation (masked fixed-point integers summed mod 2^32 by the dense path); "3.5-5x
+  (34-46 instructions per pair vs 9-10)" from bucket_cost.c; energy breakdown (host: same 127.2 mJ
+  DRAM + 25.4 mJ links + 53.7 mJ caches); [22] first author Larimi (arXiv 2101.00969); "block rows"
+  defined. Freed bandwidth still unmeasured (co-run deferred).
+  Cuts for 4 pages: skew list, 87.5%/50% remote, rated range of AlignAgg-I, 3.9 hops, 16-vs-64-core
+  host energy clause, "37.9x" for AlignAgg-I, Table III and Fig. 3 captions, Fig. 2/3 heights.

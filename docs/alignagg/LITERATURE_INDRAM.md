@@ -61,3 +61,21 @@ add over a full row (an 8 kB row = 65,536 one-bit columns = 65,536 values per ad
 (enough banks in an HMC-class stack), K = 32 clients need 31 adds, about 0.4 ms per round, against
 about 13.7 ms for ALIGNAGG at the rated clock (32.96 M cycles at 2.4 GHz). Optimistic: ignores
 transposition, arrival writes, bank power limits (tFAW) and refresh; must be modelled properly.
+
+## Re-check before CAL submission: server-side FL aggregation on near-memory processing (21 Dec 2026)
+Web searches (FL/FedAvg aggregation with PIM, NDP, UPMEM, HBM-PIM, CXL; arXiv 2024-2026). arxiv.org
+itself is not reachable from this container, so abstracts were read through search snippets.
+- No work found that evaluates FL *server* aggregation on PIM/NDP. The letter's "we are not aware"
+  sentence stands.
+- GradsSharding (A. Barrak, arXiv 2604.22072, Apr 2026): shards FL server aggregation along the
+  parameter axis across serverless functions (AWS Lambda), bit-identical to tree aggregation. Software
+  precedent for per-index-range FL aggregation -> now cited in related work.
+- NEURON-Fabric (arXiv 2606.15045, Jun 2026, authors anonymous in the snippets): a CXL memory
+  controller aggregates low-bit (sign / ternary) gradients as cache lines pass, for data-parallel
+  training, cycle-level timing study. Near-memory aggregation, but not FL and not full-precision
+  averaging. Not cited (no author list); worth a look if a reviewer raises CXL.
+- FedUHD (arXiv 2508.12021): in-memory computing on the FL *clients* (PCM HDC). Consistent with
+  "FL work on processing in memory targets the clients".
+- FL server offload to a SmartNIC/DPU (BlueField-2, CANDARW 2023), FedMECA (CAIS 2026, streaming
+  aggregation in software): not near-memory.
+Recommendation: one more check on Google Scholar / DBLP (not reachable here) right before submitting.

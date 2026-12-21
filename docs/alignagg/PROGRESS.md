@@ -780,3 +780,14 @@ not guaranteed to run on core t.
 - **CAL polish (21 Dec 2026):** IV-C fold sentence split after "row conflicts" ("In exchange,
   AlignAgg-I uses 6.4-7.3% less energy"); Fig. 3 fold group labelled "Fold (AlignAgg-I)" on the x
   axis (caption note removed); abstract adds "and an index-interleaved variant for streaming". 4 pages.
+- **CAL round 5 (21 Dec 2026): novelty and variant naming.** Literature re-check (LITERATURE_INDRAM.md):
+  claim stands; GradsSharding (arXiv 2604.22072) cited as the software precedent for sharding FL
+  aggregation by parameter range. New sentence in related work: prior near-memory reductions work on
+  data laid out once (embedding tables); an FL server's operands are rewritten every round, so the
+  partitioning must cost nothing on arrival, without copies or knowledge of K. Variants: sparse is
+  "AlignAgg (buckets)" in Section III, IV-C and Fig. 3 tick labels; Fig. 3 fold tick "Fold
+  (AlignAgg-I)"; Table III text says its dense rows use AlignAgg-I, which shares AlignAgg's traversal;
+  Fig. 1b now cited for AlignAgg's placement (not for Eq. 2's adjacency); Fig. 1 caption defines u_k^p
+  as the blocks with b mod P = p (strided). Cuts: refs pimprimer and pimml (each cited next to a
+  stronger reference), SSE2 sentence, variance sentence merged, contribution (ii) shorter, Fig. 2
+  3.8 cm, Fig. 3 3.0 cm. 23 references in first-citation order. 4 pages.

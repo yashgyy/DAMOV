@@ -6635,8 +6635,8 @@ controller setup, where `frequency` is defined; not inside `BuildCacheBank`):
         zinfo->ramulator->setRatedClock(config.get<bool>("sys.mem.ratedMemClock", false), frequency);
 ```
 
-Check after rebuilding: `grep -c ratedClock` gives 1 / 2 / 1 for the .h / .cpp / init.cpp
-(case-sensitive). Clock test (host DDR4, 16 cores, tiny, K = 8): off 2,672,451 cycles at 35.1 GB/s
+Check after rebuilding: `grep -c RatedClock` gives 1 / 1 / 1 for the .h / .cpp / init.cpp
+(case-sensitive; the `setRatedClock` declaration, definition and call). Clock test (host DDR4, 16 cores, tiny, K = 8): off 2,672,451 cycles at 35.1 GB/s
 (above the 19.2 GB/s peak); on 5,350,728 cycles at 17.5 GB/s (91% of peak).
 
 **Runs (30; `results/rated_raw.txt`):** dense, K = 32, 64 cores, all three models.

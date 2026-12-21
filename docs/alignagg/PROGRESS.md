@@ -696,3 +696,7 @@ not guaranteed to run on core t.
   parallelism, not the cube. Ramulator's read_bandwidth stat is unusable (counts 256 B per request,
   uses the rated tCK). Core stats did not print (awk keys); not needed. Letter: one sentence in IV-A;
   trims (host 14% duplicate in Limitations, a Table III sentence, Fig. 2 height). 4 pages. Step 15 done.
+- **CAL letter proofread (22 Dec):** 16-core sentence now AlignAgg's 7.4x (was AlignAgg-I's 7.5x):
+  4% slower than the HMC host (7.8x); "Its vault controllers" -> "AlignAgg's"; Limitations: AlignAgg
+  "beats the host only with at least one core per unit". 4 pages. Remaining before submission:
+  CAL review mode / page rules, "Manuscript received XX" line, artifact link decision.

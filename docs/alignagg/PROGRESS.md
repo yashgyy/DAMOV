@@ -23,7 +23,7 @@ this branch under `workloads/fedavg/`, identical to the guide.
 | 11 | Extra experiments for the ESL letter (repeats, host on HMC, in-order NDP, arrival writes) | Done | repeats 24, hosthmc 72, hosthmc2 24, in-order 72, arrival 12 runs | 2026-12-16 |
 | 12 | Rated memory clock switch (`sys.mem.ratedMemClock`) and rated-clock runs | Done | clock test (off 35.1 GB/s, on 17.5 GB/s); 30 runs, all log "rated memory clock: on" | 2026-12-16 |
 | 13 | ESL letter (4 pages, 786 configurations) | Done; ready to submit after venue checks | all claims checked against `results/`; 4 pages, no overfull lines, all 23 references cited | 2026-12-21 |
-| 14 | Aligned client-major baseline `ndp_cmv` (CAL review issue 1) | Waiting for you (code done here; apply patch, test, run 30) | 27 checks + end-to-end; planted bug caught | — |
+| 14 | Aligned client-major baseline `ndp_cmv` (CAL review issue 1) | Running (14a-14e done in the container; 14f: 30 runs) | 27 checks + end-to-end; planted bug caught | — |
 
 The plan was renumbered on 2026-12-12: Step 2 ("verify mapping and pinning") was split into
 Step 2 (fix thread-to-core assignment in the workload) and Step 3 (Ramulator counters and
@@ -608,3 +608,7 @@ not guaranteed to run on core t.
   must say so. Planned: host MSHR sweep (Step 15).
 - Other review items (motivation, rated-clock headline, fold framing, receive path, K = 128 rows,
   fewer numbers, Fig. 3, S definition, novelty wording, footnote, artifact link): text, after Step 14.
+- **Step 14a-14e done in the container (22 Dec):** fedavg.c layout 2, Makefile targets, test_cmv.c,
+  alignagg_configs.sh `ndp_cmv` (the user's copy also lacked the in-order header comment and design
+  list from d927958; both added). `test_cmv`: 27 checks, 0 failed; all 12 checksums (1/4/16/64
+  threads x layouts 0/1/2) equal 499500.027068; layout 2 with fold rejected. Next: 14f, 30 runs.

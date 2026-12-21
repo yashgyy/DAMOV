@@ -612,3 +612,6 @@ not guaranteed to run on core t.
   alignagg_configs.sh `ndp_cmv` (the user's copy also lacked the in-order header comment and design
   list from d927958; both added). `test_cmv`: 27 checks, 0 failed; all 12 checksums (1/4/16/64
   threads x layouts 0/1/2) equal 499500.027068; layout 2 with fold rejected. Next: 14f, 30 runs.
+- **Step 14f/14g (22 Dec):** configs checked (28 / 4 manifest lines; rated clock on in 3 r_cmv and 0
+  cmv configs; hop penalty on in 30; 30 commands use fedavg_cmv, layout 2, core-id affinity).
+  Running: `cmv.log` (27, 33 GB) and `r_cmv.log` (3, 33 GB), no failures at start.

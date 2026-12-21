@@ -32,7 +32,7 @@
 \maketitle
 
 \begin{abstract}
-The aggregation step of federated learning (FL) streams every client update through the server's cache hierarchy to compute one multiply-add per word, so its speed is bound by memory access. Near-data processing (NDP) can remove this data movement, but only if each NDP unit finds all of its operands locally; when 64 NDP cores each aggregate a contiguous range of parameters from one buffer per client, 97\% of their accesses go to other memory units. We propose \name{}, which places incoming updates by parameter index instead of by client, so that every NDP unit holds the same blocks of all clients and each core aggregates only its own unit's blocks, with traversal rules and variants for streaming (fold-on-arrival) and sparse (top-$k$) updates. In DAMOV-SIM, for dense updates from 8 to 128 clients, \name{} on 64 NDP cores aggregates 1.9--2.9$\times$ faster than a 64-core host attached to the same 3D-stacked memory and 1.2--2.1$\times$ faster than client-major NDP with contiguous ranges. It uses 32--36\% less energy than the host on that memory. At the rated memory clock, with 32 clients and the arriving updates also written into memory, it matches the rate of a 400\,Gb/s port, 2.8--3.4$\times$ the host's rate. Client-major NDP is faster for fold-on-arrival, and both it and the host for sparse updates that fit in the host's caches.
+The aggregation step of federated learning (FL) reads every client update from memory to compute one multiply-add per word, so it is bound by memory access and spends most of its energy moving data. Near-data processing (NDP) can keep this traffic inside memory, but only if each NDP core works on the parameters stored in its own memory unit. We propose \name{}, server-side FL aggregation on NDP units that share one interleaved address space: every unit holds the same index blocks of all clients, each core aggregates only its unit's blocks, and rules cover fewer cores than units, streaming (fold-on-arrival) and sparse (top-$k$) updates. In DAMOV-SIM, with 64 NDP cores in 3D-stacked memory and dense updates from 8 to 128 clients, \name{} aggregates 1.9--2.9$\times$ faster than a 64-core host on the same memory and 1.2--2.1$\times$ faster than NDP that splits the parameters contiguously among cores, at 32--36\% less energy than the host. Most of the gain comes from assigning each core its own unit's blocks, which also works with aligned per-client buffers. Results for sparse and streaming updates are mixed.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -45,13 +45,13 @@ Federated learning, near-data processing, processing in memory, aggregation, dat
 w=\sum_{k=0}^{K-1}\alpha_k u_k,\qquad \alpha_k=n_k/n,
 \label{eq:fedavg}
 \end{equation}
-where $n_k$ is the number of samples of client $k$. Production systems aggregate hundreds of clients per round~\cite{flscale}, and a model occupies tens of megabytes (102\,MB for ResNet-50~\cite{resnet}). An aggregation server should keep pace with its network: a 400\,Gb/s port delivers 50\,GB/s, and each of those bytes must be read once more from DRAM to perform one multiply-add per four bytes. This rate binds when a server runs many concurrent FL tasks whose dense updates arrive back to back. Kernels with this profile are limited by memory and are the ones that benefit most from near-data processing~\cite{damov,pimprimer}.
+where $n_k$ is the number of samples of client $k$. Production systems aggregate hundreds of clients per round~\cite{flscale}, and a model occupies tens of megabytes (102\,MB for ResNet-50~\cite{resnet}). Aggregation reads every received byte once more from DRAM to perform one multiply-add per four bytes, so on a host each byte crosses the memory channel and the cache hierarchy: the kernel is limited by memory, and its energy goes to data movement. The same channels also carry the NIC's writes and serve the server's other tasks, such as concurrent FL rounds. Kernels with this profile benefit most from near-data processing~\cite{damov,pimprimer}, which can aggregate inside memory at lower energy and leave the host's memory bandwidth to other work.
 
 NDP architectures place simple cores next to memory partitions, such as the vaults of 3D-stacked memory~\cite{tesseract} or the banks of commercial PIM devices~\cite{hbmpim,prim}. Unlike centralized ML training~\cite{pimml,pimopt}, whose dataset is partitioned once, aggregation receives its operands from the network every round, and the natural layout keeps one contiguous buffer per client. If each NDP core takes a contiguous range of parameters, as host threads do, most of its operands lie in other units, which reintroduces the data movement that NDP was meant to avoid.
 
-Giving each worker the same index range of every update is the sharding of parameter servers~\cite{paramserver} and the reduce-scatter step of allreduce~\cite{ringallreduce}; in-network aggregation applies it to switches~\cite{switchml,atp}, and LIFL~\cite{lifl} streamlines the software of FL aggregators. Near-memory engines also align reductions with memory units: TensorDIMM~\cite{tensordimm} and RecNMP~\cite{recnmp} reduce embeddings rank-locally, and PID-Comm~\cite{pidcomm} builds collectives for processing-in-DIMM devices. Flagger~\cite{flagger} accelerates encrypted cross-silo aggregation with DPUs and computational storage; we are not aware of work that evaluates FL aggregation on near-memory processing. Our contribution targets memories whose NDP units share one interleaved address space, such as HBM-PIM~\cite{hbmpim} and 3D-stacked memory: there, unlike with private unit memories, the partitioning can be folded into the address mapping at no copy cost. The dense gains come from this placement together with a traversal in which each core aggregates only its unit's blocks; the rules we add keep it from losing elsewhere, with fewer cores than units, for streaming and for sparse updates.
+Giving each worker the same index range of every update is the sharding of parameter servers~\cite{paramserver} and the reduce-scatter step of allreduce~\cite{ringallreduce}; in-network aggregation applies it to switches~\cite{switchml,atp}, and LIFL~\cite{lifl} streamlines the software of FL aggregators. Near-memory engines also align reductions with memory units: TensorDIMM~\cite{tensordimm} and RecNMP~\cite{recnmp} reduce embeddings rank-locally, and PID-Comm~\cite{pidcomm} builds collectives for processing-in-DIMM devices. Flagger~\cite{flagger} accelerates encrypted cross-silo aggregation with DPUs and computational storage; FL work on processing in memory targets the clients, and we are not aware of work that evaluates server-side FL aggregation on near-memory processing. Our contribution targets memories whose NDP units share one interleaved address space, such as HBM-PIM~\cite{hbmpim} and 3D-stacked memory: there, unlike with private unit memories, the partitioning can be folded into the address mapping at no copy cost. Most of the dense gain comes from giving each core only its unit's blocks, which also works on per-client buffers aligned to the unit stride; the index-aligned order adds a smaller gain at 64 cores, and the rules we add keep \name{} from losing elsewhere, with fewer cores than units, for streaming and for sparse updates.
 
-\textbf{Contributions.} (i)~\name{}, a placement and per-unit traversal that make Eq.~\eqref{eq:fedavg} local to each NDP unit and is written as contiguous 8\,kB chunks; (ii)~a traversal rule for fewer cores than units and an accumulator placement for fold-on-arrival; (iii)~per-unit sparse buckets, built by the clients from three broadcast parameters; and (iv)~an evaluation of 786 simulated configurations against hosts on DDR4 and on the same 3D-stacked memory, with out-of-order and in-order NDP cores, at DAMOV's and at the rated memory clock.
+\textbf{Contributions.} (i)~\name{}, a placement written as contiguous 8\,kB chunks and a per-unit traversal, which together make Eq.~\eqref{eq:fedavg} local to each NDP unit; (ii)~a traversal rule for fewer cores than units and an accumulator placement for fold-on-arrival; (iii)~per-unit sparse buckets, built by the clients from three broadcast parameters; and (iv)~an evaluation against hosts on DDR4 and on the same 3D-stacked memory that separates the gain of the traversal from that of the placement.
 
 \begin{figure}[t]
 \centering
@@ -60,8 +60,8 @@ Giving each worker the same index range of every update is the sharding of param
   blk/.style={draw,rounded corners=1.5pt,align=center,inner sep=2pt}]
 \definecolor{ca}{RGB}{190,210,245}\definecolor{cb}{RGB}{200,235,200}\definecolor{cc}{RGB}{250,215,170}
 \node[anchor=west,font=\scriptsize\bfseries] at (-0.6,0.5) {(a) Client-major layout, host aggregation};
-\foreach \k/\col/\y in {1/ca/0,2/cb/-0.4,3/cc/-0.8}{
-  \foreach \p/\x in {1/0,2/0.62,3/1.24,4/1.86}{
+\foreach \k/\col/\y in {0/ca/0,1/cb/-0.4,2/cc/-0.8}{
+  \foreach \p/\x in {0/0,1/0.62,2/1.24,3/1.86}{
     \node[cell,fill=\col] at (\x,\y) {$u_{\k}^{\p}$};
   }
   \node[anchor=east,font=\tiny] at (-0.35,\y) {client \k};
@@ -73,8 +73,8 @@ Giving each worker the same index range of every update is the sharding of param
 \draw[->,very thick,red!70!black] (mem.east) -- node[above,font=\tiny]{$K\!\cdot\! d$ words} node[below,font=\tiny]{mem.\ channel} (cache.west);
 \draw[->,thick] (cache) -- (cpu);
 \node[anchor=west,font=\scriptsize\bfseries] at (-0.6,-1.85) {(b) \name{}: index-aligned layout, near-data aggregation};
-\foreach \p/\x in {1/0.15,2/2.05,3/3.95,4/5.85}{
-  \foreach \k/\col/\y in {1/ca/-2.45,2/cb/-2.78,3/cc/-3.11}{
+\foreach \p/\x in {0/0.15,1/2.05,2/3.95,3/5.85}{
+  \foreach \k/\col/\y in {0/ca/-2.45,1/cb/-2.78,2/cc/-3.11}{
     \node[cell,fill=\col,minimum width=0.8cm] at (\x,\y) {$u_{\k}^{\p}$};
   }
   \node[cell,fill=red!20,minimum width=0.8cm] (w\p) at (\x,-3.6) {$w^{\p}$};
@@ -95,21 +95,21 @@ Let the memory consist of $P$ NDP units, such as the vaults of a hybrid memory c
 \mathrm{off}(b,k)=\big((\lfloor b/P\rfloor\, K+k)\,P+(b \bmod P)\big)\,B,
 \label{eq:off}
 \end{equation}
-so that every copy of block $b$ lies in unit $b \bmod P$ (Fig.~\ref{fig:overview}b). Blocks $b$ to $b{+}P{-}1$ of one client, with $b$ a multiple of $P$, are contiguous, so the receive path writes each update as $PB=8$\,kB chunks, one DMA descriptor each. The mapping needs no metadata, and each word is still written to memory exactly once. The unit of each block depends only on $P$ and $B$: on HBM-PIM, $P$ is the number of PIM units and $B$ the bank interleaving grain. Eq.~\eqref{eq:off} needs $K$ when the round starts, the number of clients selected; a client that drops out gets $\alpha_k=0$ and leaves its slots unused. Fold-on-arrival needs only $S$.
+so that every copy of block $b$ lies in unit $b \bmod P$ (Fig.~\ref{fig:overview}b). Blocks $b$ to $b{+}P{-}1$ of one client, with $b$ a multiple of $P$, are contiguous, so the receive path writes each update as $PB=8$\,kB chunks, one entry each in a scatter-gather DMA list (12.5\,k entries for ResNet-50). The mapping needs no metadata, and each word is still written to memory exactly once. Eq.~\eqref{eq:off} applies to physical addresses, so the round's buffer must be physically contiguous and $PB$-aligned, e.g., in huge pages. With linear interleaving, as in HMC, a block's unit depends only on $P$ and $B$; on HBM-PIM, $P$ is the number of PIM units and $B$ the bank interleaving grain, and an XOR-hashed mapping would need the hash to choose each slot. Eq.~\eqref{eq:off} needs $K$ when the round starts, the number of clients selected; a client that drops out gets $\alpha_k=0$ and leaves its slots unused.
 
 \subsection{Local Aggregation and Traversal}
-After placement, unit $p$ holds $u_0^p,\dots,u_{K-1}^p$. Its NDP core evaluates Eq.~\eqref{eq:fedavg} for its blocks and writes $w^p$ to a local result slot. No operand crosses a unit boundary, and nothing crosses the memory interface except the $K$ scalars $\alpha_k$ and a start command. With $T\geq P$ cores, $T/P$ cores share a unit and own alternate block rows, so no two cores update the same index. With $T<P$, a core serves units $s, s+T, \dots$ and must visit them round-robin, one block at a time, instead of finishing one unit before the next, which, with the accumulator placement of Section~II-C, cuts DRAM row conflicts (Section~IV-D).
+After placement, unit $p$ holds $u_0^p,\dots,u_{K-1}^p$. Its NDP core evaluates Eq.~\eqref{eq:fedavg} for its blocks and writes $w^p$ to a local result slot. No operand crosses a unit boundary, and nothing crosses the memory interface except the $K$ scalars $\alpha_k$ and a start command. With $T\geq P$ cores, $T$ a multiple of $P$, $T/P$ cores share a unit and own alternate block rows, so no two cores update the same index. With $T<P$, a core serves units $s, s+T, \dots$ and must visit them round-robin, one block at a time, instead of finishing one unit before the next, which, with the accumulator placement of Section~II-C, cuts DRAM row conflicts (Section~\ref{sec:ablation}).
 
 \subsection{Fold-on-Arrival}
-Buffered asynchronous protocols~\cite{fedbuff} aggregate updates as they arrive. \name{} supports this by keeping an accumulator $a^p$ in each unit and computing $a^p \leftarrow a^p+\alpha_k u_k^p$ as soon as a segment has been written into one of $S$ ring slots, which is then reused. The accumulator block of index $b$ is stored as slot $S$ of $S{+}1$ in Eq.~\eqref{eq:off}, next to the ring slots of the same block, so that each step stays in one region of the unit.
+Buffered asynchronous protocols~\cite{fedbuff} aggregate updates as they arrive. \name{} supports this by keeping an accumulator $a^p$ in each unit and computing $a^p \leftarrow a^p+\alpha_k u_k^p$ as soon as a segment has been written into one of $S$ ring slots, which is then reused. The accumulator block of index $b$ is stored as slot $S$ of $S{+}1$ in Eq.~\eqref{eq:off}, next to the ring slots of the same block, so that each step stays in one region of the unit. Unlike Eq.~\eqref{eq:off}, it needs only $S$, not $K$, when the round starts.
 
 \subsection{Sparse Updates}
-With top-$k$ sparsification~\cite{sparsecomm} an update is a list of (index, value) pairs, which \name{} stores in buckets by the unit, and the core within it, that owns each index. Bucketing on the server costs 34--46 instructions per pair, 3--5$\times$ the 9--10 of aggregation, so each client buckets its own list, whose top-$k$ selection already scans all $d$ parameters. A pair's bucket depends only on its index and on $P$, $B$ and the cores per unit, which the server broadcasts with the model, and it reveals nothing beyond the indices. Secure aggregation masks make updates dense, so the sparse path serves deployments without it, whose clients adopt the bucket order. Under four skewed index distributions built from ResNet-18's layers, the most loaded unit gets at most 3.2\% more pairs than the average. Each core scatter-adds its buckets into its own blocks of $w$ without atomics or barriers, whereas client-major needs a barrier after each client. The core computes the address once per block of pairs and walks it, running 8\% more instructions than client-major, but its random accesses stay local.
+With top-$k$ sparsification~\cite{sparsecomm} an update is a list of (index, value) pairs, which \name{} stores in buckets by the unit, and the core within it, that owns each index. Bucketing on the server would cost 3--5$\times$ the instructions of aggregation, so each client buckets its own list while its top-$k$ selection scans all $d$ parameters. A pair's bucket depends only on its index and on $P$, $B$ and the cores per unit, which the server broadcasts with the model, and it reveals nothing beyond what top-$k$ already exposes. Secure aggregation masks make updates dense, so the sparse path serves deployments without it, whose clients adopt the bucket order. Under four skewed index distributions over ResNet-18's layers (uniform, small layers denser, 90\% of pairs in three layers, runs of 16 indices), the most loaded unit gets at most 3.2\% more pairs than the average. Each core scatter-adds its buckets into its own blocks of $w$ without atomics or barriers, whereas client-major needs a barrier after each client. Its random accesses stay local.
 
 \section{Evaluation Methodology}
-We use DAMOV-SIM~\cite{damov}, built on ZSim~\cite{zsim} and Ramulator~\cite{ramulator}, with its host and NDP configurations (Table~\ref{tab:config}); it models HMC, which shares its interleaved address space with HBM-PIM. We compare (i)~a host on one DDR4-2400 channel, a low-end reference (servers have 8--12 channels), and (ii)~the same host attached to the same HMC as the NDP cores through four links (480\,GB/s), as in DAMOV, each with and without stream prefetcher, with NDP using (iii)~the client-major layout, each core taking a contiguous range of blocks, and (iv)~\name{}. Updates have the size of MobileNetV2, ResNet-18 and ResNet-50 (3.5\,M, 11.7\,M and 25.6\,M parameters), with $K\in\{8,32,128\}$ clients, and are dense, top-$k$ at 1\% or 10\%, or folded on arrival with $S=2$. We simulate 786 configurations.\footnote{(i) with and without prefetcher, (iii), (iv): 1/4/16/64 cores $\times$ 3 models $\times$ 3 $K$ $\times$ 4 update types $=576$; (ii): 72 ($K=32$) and 24 (dense, $K=8$, 128); in-order: 72; arrival writes: 12; rated clock: 30.} All designs run the same \texttt{-O3} x86-64 binary, with SSE2 because ZSim's decoder emits no micro-ops for AVX, and all layouts give bit-identical results.
+We use DAMOV-SIM~\cite{damov}, built on ZSim~\cite{zsim} and Ramulator~\cite{ramulator}, with its host and NDP configurations (Table~\ref{tab:config}); it models HMC, which shares its interleaved address space with HBM-PIM. We compare (i)~a host on one DDR4-2400 channel, a low-end reference (servers have 8--12 channels), and (ii)~the same host attached to the same HMC as the NDP cores through four links (240\,GB/s per direction), as in DAMOV, each with and without stream prefetcher, with NDP using (iii)~the client-major layout, each core taking a contiguous range of blocks, (iv)~the same aligned client buffers with \name{}'s per-unit traversal (CM-aligned, dense only), and (v)~\name{}. Updates have the size of MobileNetV2, ResNet-18 and ResNet-50 (3.5\,M, 11.7\,M and 25.6\,M parameters), with $K\in\{8,32,128\}$ clients, and are dense, top-$k$ at 1\% or 10\%, or folded on arrival with $S=2$. We simulate 816 configurations.\footnote{(i) with and without prefetcher, (iii), (v): 1/4/16/64 cores $\times$ 3 models $\times$ 3 $K$ $\times$ 4 update types $=576$; (ii): 72 ($K=32$) and 24 (dense, $K=8$, 128); in-order: 72; arrival writes: 12; rated clock: 30; CM-aligned: 27 and 3 at the rated clock.} All designs run the same \texttt{-O3} x86-64 binary, with SSE2 because ZSim's decoder emits no micro-ops for AVX, and all layouts give bit-identical results.
 
-Updates are in memory before the measured region, except that for fold the cores write each arriving update themselves. As in DAMOV, Ramulator advances one memory cycle per core cycle, so DDR4-2400 and the HMC run 2.0$\times$ and 1.92$\times$ faster than rated; we repeat the key configurations (dense, $K=32$, 64 cores) at the rated clock. Every access to another unit gets a latency penalty of 6 memory cycles per hop on the logic-layer network for reads and 5 for writes (4.8 and 4.0\,ns at the rated clock; 3.9 hops on average for client-major); it models no contention, which favors client-major. Energy follows DAMOV's model~\cite{damov}: cache energy per hit and miss (Table~\ref{tab:config}), 2\,pJ/bit DRAM array and 8\,pJ/bit logic-layer energy, 2\,pJ/bit for host links, and 63\,pJ per router plus 71\,pJ per link for every remote hop. Charging the host HMC energy also on DDR4 favors the host, as does omitting core and static energy: the 64 NDP cores, without L2 or L3, use 15--20\% fewer core-seconds than the 16-core host. We report speedup over the 1-core DDR4 host running the same update type; in comparisons, ``the host'' is its fastest configuration (4, 16 or 64 cores, with or without prefetcher) for speed and the 16-core host for energy. We also report energy and words moved: words that cross the host's memory interface, or a unit boundary for NDP. Over three runs of 12 configurations, \name{} varied by at most 1.4\% and client-major by at most 3.4\%, except one client-major fold run, 18\% faster than its two repeats and a pilot run; Table~\ref{tab:ablation} gives medians.
+Updates are in memory before the measured region, except that for fold the cores write each arriving update themselves. As in DAMOV, Ramulator advances one memory cycle per core cycle, so DDR4-2400 and the HMC run 2.0$\times$ and 1.92$\times$ faster than rated; we repeat the key configurations (dense, $K=32$, 64 cores) at the rated clock. Every access to another unit gets a latency penalty of 6 memory cycles per hop on the logic-layer network for reads and 5 for writes (4.8 and 4.0\,ns at the rated clock; 3.9 hops on average for client-major); it models no contention, which favors client-major. Energy follows DAMOV's model~\cite{damov}: cache energy per hit and miss (Table~\ref{tab:config}), 2\,pJ/bit DRAM array and 8\,pJ/bit logic-layer energy, 2\,pJ/bit for host links, and 63\,pJ per router plus 71\,pJ per link for every remote hop. Charging the host HMC energy also on DDR4 favors the host, as does omitting core and static energy: the 64 NDP cores, without L2 or L3, use 15--20\% fewer core-seconds than the 16-core host. We report speedup over the 1-core DDR4 host running the same update type; in comparisons, ``the host'' is its fastest configuration (4, 16 or 64 cores, with or without prefetcher) for speed and the 16-core host for energy. Over three runs of 12 configurations, \name{} varied by at most 1.4\% and client-major by at most 3.4\% (one fold run by 18\%); Table~\ref{tab:ablation} gives medians.
 
 \begin{table}[t]
 \centering
@@ -133,13 +133,13 @@ Fig.~\ref{fig:scaling} shows the speedup for dense updates with ResNet-18 and $K
 \begin{figure}[t]
 \centering
 \begin{tikzpicture}
-\begin{axis}[width=\columnwidth,height=3.3cm,xmode=log,log basis x=2,xmin=1,xmax=64,
+\begin{axis}[width=\columnwidth,height=3.0cm,xmode=log,log basis x=2,xmin=1,xmax=64,
   ymode=log,log basis y=2,ymin=0.25,ymax=64,
   xtick={1,4,16,64},xticklabels={1,4,16,64},
   ytick={0.25,1,4,16,64},yticklabels={0.25,1,4,16,64},
   xlabel={Cores},ylabel={Speedup over 1-core host},
   label style={font=\scriptsize},tick label style={font=\scriptsize},
-  legend style={font=\tiny,at={(0.5,1.03)},anchor=south,legend columns=3,draw=none}]
+  legend style={font=\tiny,at={(0.5,1.03)},anchor=south,legend columns=3,draw=none},mark size=1.8pt]
 \addplot coordinates {(1,1.00) (4,3.54) (16,6.86) (64,6.84)};
 \addplot coordinates {(1,1.83) (4,6.36) (16,6.72) (64,6.20)};
 \addplot coordinates {(4,3.90) (16,7.75) (64,15.95)};
@@ -152,13 +152,15 @@ Fig.~\ref{fig:scaling} shows the speedup for dense updates with ResNet-18 and $K
 \label{fig:scaling}
 \end{figure}
 
-Table~\ref{tab:dense} shows that the result holds for every model and client count: at 64 cores \name{} is 1.9--2.9$\times$ faster than the best host on HMC, 4.2--5.7$\times$ faster than the best host on DDR4, and 1.2--2.1$\times$ faster than client-major NDP. All three gains grow with $K$, because the time per word of \name{} falls by 22\% from $K=8$ to 128 (ResNet-18), as the per-block setup is spread over more clients, while those of the host and client-major stay within 6\%.
+Table~\ref{tab:dense} shows that the result holds for every model and client count: at 64 cores \name{} is 1.9--2.9$\times$ faster than the best host on HMC, 4.2--5.7$\times$ faster than the best host on DDR4, and 1.2--2.1$\times$ faster than client-major NDP. All three gains grow with $K$, as \name{} spreads its per-block setup over more clients.
 
-\textbf{Rated clock and throughput.} At the rated memory clock (dense, $K=32$, 64 cores), \name{} is 2.55--2.83$\times$ faster than the best host on HMC, 6.1--6.4$\times$ than on DDR4 (which then moves 94\% of its 19.2\,GB/s), and 1.80--1.93$\times$ than client-major, so the gains above are conservative. Update data over aggregation time is the network rate a server absorbs. With dense updates and a variant that also writes the next round's block in place, as the NIC would, \name{} matches a 400\,Gb/s port (0.41--0.42\,Tb/s), 1.20--1.35$\times$ client-major's rate and 2.8--3.4$\times$ the best host's (0.12--0.15\,Tb/s).
+\textbf{Rated clock and throughput.} At the rated memory clock (dense, $K=32$, 64 cores), \name{} is 2.55--2.83$\times$ faster than the best host on HMC, 6.1--6.4$\times$ than on DDR4 (which then moves 94\% of its 19.2\,GB/s), and 1.80--1.93$\times$ than client-major, so the gains above are conservative. When the cores also write the arriving updates into memory, \name{} absorbs 0.41--0.42\,Tb/s of updates, 2.8--3.4$\times$ the best host's rate.
+
+\textbf{Traversal versus placement.} Client-major buffers start at $PB$ boundaries and are padded to whole chunks, so block $b$ of every client already lies in unit $b \bmod P$. CM-aligned gives each core only its unit's blocks of these buffers and has the same remote fraction as \name{}. At 64 cores it is 1.32--1.99$\times$ faster than client-major, and the index-aligned order of \name{} adds 0.93--1.25$\times$ (geometric mean 1.06$\times$; 1.06--1.09$\times$ at the rated clock), with equal row-buffer hit rates (74--75\%, client-major 44\%). The per-unit traversal is thus the main source of the dense gain; Eq.~\eqref{eq:off} adds a smaller, model-dependent gain and is the order on which the fold and sparse rules build.
 
 \begin{table}[t]
 \centering
-\caption{Dense Aggregation with 64 NDP Cores: Speedup of \name{} over the Fastest Host and Client-Major (CM), and Energy Reduction vs.\ the 16-Core Host on HMC and CM}
+\caption{Dense Aggregation with 64 NDP Cores: Speedup of \name{} over the Fastest Host and Client-Major (CM), and Energy Reduction vs.\ the 16-Core Host on HMC and CM; Ranges in the Text Hold Without the $^\dagger$ Rows}
 \label{tab:dense}
 \footnotesize
 \setlength{\tabcolsep}{3.2pt}
@@ -178,24 +180,23 @@ ResNet-50   & 8   & 2.1$\times$ & 4.9$\times$ & 1.44$\times$ & 33.4\% & 7.3\% \\
             & 32  & 2.6$\times$ & 5.4$\times$ & 1.73$\times$ & 35.2\% & 8.1\% \\
             & 128$^\dagger$ & 2.8$\times$ & 5.6$\times$ & 1.90$\times$ & 35.8\% & 8.4\% \\
 \bottomrule
-\multicolumn{7}{@{}l}{\scriptsize $^\dagger$Needs more than one 4\,GB cube (Section~IV-F).}
+\multicolumn{7}{@{}l}{\scriptsize $^\dagger$Needs more than one 4\,GB cube (Section~\ref{sec:limits}).}
 \end{tabular}
 \end{table}
 
 \subsection{Data Movement and Energy}
-For ResNet-18 with $K=32$, the 16-core host moves 397\,M words over its memory interface, and client-major NDP moves 386\,M of its 398\,M words between units. \name{} moves only 0.73\,M (code, stacks, $\alpha_k$), since its operands never leave their unit. Every operand is still read from its DRAM array into the logic layer, which dominates energy: \name{} spends 127.6 of its 133.6\,mJ there, client-major 127.5 there and 12.4 on the inter-unit network of its 145.5\,mJ, and the host 152.6\,mJ on DRAM and links plus 53.7\,mJ in its caches (206.3\,mJ). Across dense cases \name{} uses 32--36\% less energy than the host (Table~\ref{tab:dense}), whose energy differs by under 1\% between 16 and 64 cores; its prefetcher adds up to 14\%.
+For ResNet-18 with $K=32$, the 16-core host moves 397\,M words over its memory interface, and client-major NDP moves 386\,M of its 398\,M words between units. \name{} moves only 0.73\,M (code, stacks, $\alpha_k$), since its operands never leave their unit. Every operand is still read from its DRAM array into the logic layer, which dominates energy: \name{} spends 127.6 of its 133.6\,mJ there, client-major 127.5 there and 12.4 on the inter-unit network of its 145.5\,mJ, and the host 152.6\,mJ on DRAM and links plus 53.7\,mJ in its caches (206.3\,mJ). Across dense cases \name{} uses 32--36\% less energy than the host (Table~\ref{tab:dense}), whose energy differs by under 1\% between 16 and 64 cores.
 
 \subsection{Sparse and Streaming Updates}
-Fig.~\ref{fig:variants} compares the update types at 64 cores. For top-$k$ updates of ResNet-18 the hosts gain little from more cores, while \name{} reaches 17.3$\times$ (1\%) and 17.5$\times$ (10\%): 3.1--3.2$\times$ faster than the host on HMC and 1.26--1.34$\times$ faster than client-major, at 29--30\% less energy than the host. Across all models and $K$, \name{} is 1.23--1.38$\times$ faster than client-major at 10\%, and 1.15--1.27$\times$ at 1\% for the ResNets. For MobileNetV2 at 1\%, the host's 8\,MB L3 captures the reuse of the small model: the host on HMC is 2.4$\times$ faster than \name{}, which uses 2.5--4.9$\times$ more energy, and client-major is 1.05--1.15$\times$ faster. Fold-on-arrival lowers peak memory use by $(K{+}1)/(S{+}1)=43\times$ at $K=128$; at $K=32$ it is 1.9$\times$ faster than the host on HMC, at 26.5\% less energy. Client-major, however, is 1.06--1.15$\times$ faster than \name{} for fold at 64 cores (Fig.~\ref{fig:variants}), because the accumulator updates and arriving writes in one unit raise its DRAM row conflicts; at 16 cores \name{} reaches only 0.83$\times$ of client-major (Table~\ref{tab:ablation}).
+Fig.~\ref{fig:variants} compares the update types at 64 cores. For top-$k$ updates of ResNet-18, \name{} is 3.1--3.2$\times$ faster than the host on HMC and 1.26--1.34$\times$ faster than client-major (1.15--1.38$\times$ across the ResNets), because each core's random accesses stay in its unit; for MobileNetV2 at 1\%, the host's 8\,MB L3 holds the small model and the host is 2.4$\times$ faster. Fold-on-arrival cuts peak memory use by $(K{+}1)/(S{+}1)$ and is 1.9$\times$ faster than the host at $K=32$, but client-major is 1.06--1.15$\times$ faster at 64 cores, because accumulator updates and arriving writes in one unit raise DRAM row conflicts.
 
 \begin{figure}[t]
 \centering
 \begin{tikzpicture}
-\begin{axis}[ybar,width=\columnwidth,height=3.0cm,bar width=4.5pt,ymin=0,ymax=52,
+\begin{axis}[ybar,width=\columnwidth,height=2.6cm,bar width=4.5pt,ymin=0,ymax=52,
   symbolic x coords={Dense,Top-$k$ 1\%,Top-$k$ 10\%,Fold},xtick=data,
   ylabel={Speedup over 1-core host},
   label style={font=\scriptsize},tick label style={font=\scriptsize},
-  nodes near coords,nodes near coords={\pgfmathprintnumber[fixed,fixed zerofill,precision=1]{\pgfplotspointmeta}},every node near coord/.append style={font=\tiny,rotate=90,anchor=west,inner sep=1pt},
   legend style={font=\tiny,at={(0.5,1.03)},anchor=south,legend columns=4,draw=none},legend image code/.code={\draw[#1] (0cm,-0.06cm) rectangle (0.12cm,0.1cm);},
   enlarge x limits=0.15]
 \addplot[fill=gray!30] coordinates {(Dense,6.9) (Top-$k$ 1\%,1.4) (Top-$k$ 10\%,1.7) (Fold,5.3)};
@@ -211,7 +212,7 @@ Fig.~\ref{fig:variants} compares the update types at 64 cores. For top-$k$ updat
 
 \subsection{Traversal Order}
 \label{sec:ablation}
-Table~\ref{tab:ablation} isolates the rules of Section~II for MobileNetV2 with $K=32$. In the first version (v1), a core finished one unit before the next, the fold accumulator was separate, and the sparse kernel addressed each pair. For dense updates the rules matter little: 2\% at 4 cores, and at 64 cores both run the same loop and the gap is run-to-run variation (v1: 5.74 and 5.88\,M cycles in two runs). For fold, round-robin visiting and the accumulator placement cut the DRAM row conflicts at 4 cores by 63\% and the time by 12\%, to 0.96$\times$ of client-major. Walking blocks of pairs halves the instructions of the sparse kernel and saves 26--28\% of its cycles at 10\% density: against client-major, \name{} goes from 0.65$\times$ to 0.89$\times$ at 4 cores, and from 0.95$\times$ to 1.28$\times$ at 64 cores.
+Table~\ref{tab:ablation} isolates the rules of Section~II for MobileNetV2 with $K=32$. In the first version (v1), a core finished one unit before the next, the fold accumulator was separate, and the sparse kernel addressed each pair. For dense updates the rules matter little: 2\% at 4 cores, and at 64 cores both run the same loop and the gap is run-to-run variation. For fold, round-robin visiting and the accumulator placement cut the DRAM row conflicts at 4 cores by 63\% and the time by 12\%, to 0.96$\times$ of client-major. Walking blocks of pairs halves the instructions of the sparse kernel and saves 26--28\% of its cycles at 10\% density: against client-major, \name{} goes from 0.65$\times$ to 0.89$\times$ at 4 cores, and from 0.95$\times$ to 1.28$\times$ at 64 cores.
 
 \begin{table}[t]
 \centering
@@ -224,7 +225,7 @@ Table~\ref{tab:ablation} isolates the rules of Section~II for MobileNetV2 with $
 Update, cores & CM & v1 & \name{} & vs.\ CM \\
 \midrule
 Dense, 4$^*$   & 163.6 & 127.9 & 125.5 & 1.30$\times$ \\
-Dense, 64$^*$  & 10.29 & 5.74  & 5.91  & 1.74$\times$ \\
+Dense, 64$^*$  & 10.29 & 5.74--5.88 & 5.91  & 1.74$\times$ \\
 Fold, 4$^*$    & 326.9 & 387.9 & 340.8 & 0.96$\times$ \\
 Fold, 16      & 69.9  & 94.7  & 84.4  & 0.83$\times$ \\
 Top-$k$ 1\%, 64$^*$ & 1.16 & 1.79 & 1.23 & 0.94$\times$ \\
@@ -235,29 +236,26 @@ Top-$k$ 10\%, 64 & 9.94 & 10.49 & 7.78 & 1.28$\times$ \\
 \end{tabular}
 \end{table}
 
-\subsection{In-Order NDP Cores}
-\label{sec:inorder}
-Out-of-order cores strain the logic layer's thermal budget. With DAMOV's simpler in-order NDP cores (64 cores, $K=32$), \name{} slows down by 17--21\% for dense updates and 54--77\% for sparse and fold updates. It remains 2.0--2.2$\times$ faster than the out-of-order host on HMC and 1.65--1.71$\times$ faster than in-order client-major for dense updates, 1.8--2.2$\times$ faster than the host for top-$k$ (ResNets); fold only matches the host (1.07--1.09$\times$). Energy changes by less than 1\%, except for top-$k$ at 1\% (up to 11\%).
-
 \subsection{Limitations}
-\name{} needs at least one core per unit (Section~IV-A). A host with AVX, software prefetching or more outstanding misses per core might narrow the gap, as it uses only 14\% of the internal bandwidth. Our arrival writes are issued by the cores, not by a NIC. Dense ResNet updates with $K=128$ (6.0 and 13.2\,GB) exceed one 4\,GB cube; the simulator folds the extra addresses onto it, which keeps each block's unit but approximates DRAM row behavior.
+\label{sec:limits}
+\name{} needs at least one core per unit (Section~IV-A). With DAMOV's in-order NDP cores, which fit the logic layer's thermal budget better, it stays 2.0--2.2$\times$ faster than the host on HMC and 1.65--1.71$\times$ faster than in-order client-major for dense updates (64 cores, $K=32$). Our hosts run SSE2 code and use only 14\% of the cube's bandwidth. A 12-channel DDR5-4800 socket (461\,GB/s) streaming the 1.5\,GB of ResNet-18 updates with $K=32$ at full bandwidth would take 3.3\,ms, less than \name{}'s 13.7\,ms at the rated clock; against such a host, the case for NDP is energy and the memory bandwidth it leaves to the host, not speed. Our arrival writes are issued by the cores, not by a NIC. Dense ResNet updates with $K=128$ (6.0 and 13.2\,GB) exceed one 4\,GB cube; the simulator folds the extra addresses onto it, which keeps each block's unit but approximates DRAM row behavior.
 
 \section{Conclusion}
-Placing updates by parameter index and having each near-data core aggregate only its own unit's blocks keeps aggregation local: with 64 NDP cores, dense aggregation is 1.9--2.9$\times$ faster than a host on the same memory and 1.2--2.1$\times$ faster than client-major NDP, at 32--36\% less energy, and at the rated clock it matches a 400\,Gb/s port. Client-major remains faster for fold-on-arrival, and the host for sparse updates that fit in its caches.
+Placing updates so that every NDP unit holds the same blocks of all clients, and having each core aggregate only its own unit's blocks, keeps FL aggregation inside memory: with 64 NDP cores, dense aggregation is 1.9--2.9$\times$ faster than a host on the same memory and 1.2--2.1$\times$ faster than client-major NDP with contiguous ranges, at 32--36\% less energy. Most of this gain comes from the per-unit traversal; the index-aligned order adds a smaller gain at 64 cores. Client-major remains faster for fold-on-arrival, and the host for sparse updates that fit in its caches.
 
 \begin{thebibliography}{22}
 \bibitem{fedavg}
 B.~McMahan, E.~Moore, D.~Ramage, S.~Hampson, and B.~{Ag{\"u}era y Arcas},
   ``Communication-efficient learning of deep networks from decentralized
-  data,'' in \emph{Proc. Int. Conf. Artif. Intell. Statist. (AISTATS)}, 2017.
+  data,'' in \emph{Proc. AISTATS}, 2017.
 
 \bibitem{flscale}
 K.~Bonawitz \emph{et~al.}, ``Towards federated learning at scale: System
-  design,'' in \emph{Proc. Mach. Learn. Syst. (MLSys)}, 2019.
+  design,'' in \emph{Proc. MLSys}, 2019.
 
 \bibitem{resnet}
 K.~He, X.~Zhang, S.~Ren, and J.~Sun, ``Deep residual learning for image
-  recognition,'' in \emph{Proc. IEEE Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2016.
+  recognition,'' in \emph{Proc. CVPR}, 2016.
 
 \bibitem{damov}
 G.~F. Oliveira \emph{et~al.}, ``{DAMOV}: A new methodology and
@@ -272,12 +270,11 @@ O.~Mutlu, S.~Ghose, J.~G{\'o}mez-Luna, and R.~Ausavarungnirun, ``A modern
 \bibitem{tesseract}
 J.~Ahn, S.~Hong, S.~Yoo, O.~Mutlu, and K.~Choi, ``A scalable
   processing-in-memory accelerator for parallel graph processing,'' in
-  \emph{Proc. Int. Symp. Comput. Archit. (ISCA)}, 2015.
+  \emph{Proc. ISCA}, 2015.
 
 \bibitem{hbmpim}
 S.~Lee \emph{et~al.}, ``Hardware architecture and software stack for {PIM}
-  based on commercial {DRAM} technology,'' in \emph{Proc. Int. Symp. Comput.
-  Archit. (ISCA)}, 2021.
+  based on commercial {DRAM} technology,'' in \emph{Proc. ISCA}, 2021.
 
 \bibitem{prim}
 J.~G{\'o}mez-Luna \emph{et~al.}, ``Benchmarking a new paradigm: Experimental
@@ -286,16 +283,15 @@ J.~G{\'o}mez-Luna \emph{et~al.}, ``Benchmarking a new paradigm: Experimental
 
 \bibitem{pimml}
 J.~G{\'o}mez-Luna \emph{et~al.}, ``Evaluating machine learning workloads on memory-centric computing
-  systems,'' in \emph{Proc. IEEE Int. Symp. Perform. Anal. Syst. Softw. (ISPASS)}, 2023.
+  systems,'' in \emph{Proc. ISPASS}, 2023.
 
 \bibitem{pimopt}
 S.~Rhyner \emph{et~al.}, ``{PIM-Opt}: Demystifying distributed optimization
-  algorithms on a real-world processing-in-memory system,'' in \emph{Proc. Int.
-  Conf. Parallel Archit. Compil. Techn. (PACT)}, 2024.
+  algorithms on a real-world processing-in-memory system,'' in \emph{Proc. PACT}, 2024.
 
 \bibitem{paramserver}
 M.~Li \emph{et~al.}, ``Scaling distributed machine learning with the parameter
-  server,'' in \emph{Proc. USENIX Symp. Oper. Syst. Design Implement. (OSDI)}, 2014.
+  server,'' in \emph{Proc. OSDI}, 2014.
 
 \bibitem{ringallreduce}
 P.~Patarasuk and X.~Yuan, ``Bandwidth optimal all-reduce algorithms for
@@ -304,47 +300,45 @@ P.~Patarasuk and X.~Yuan, ``Bandwidth optimal all-reduce algorithms for
 
 \bibitem{switchml}
 A.~Sapio \emph{et~al.}, ``Scaling distributed machine learning with in-network
-  aggregation,'' in \emph{Proc. USENIX Symp. Netw. Syst. Design Implement. (NSDI)}, 2021.
+  aggregation,'' in \emph{Proc. NSDI}, 2021.
 
 \bibitem{atp}
 C.~Lao \emph{et~al.}, ``{ATP}: In-network aggregation for multi-tenant
-  learning,'' in \emph{Proc. USENIX Symp. Netw. Syst. Design Implement. (NSDI)}, 2021.
+  learning,'' in \emph{Proc. NSDI}, 2021.
 
 \bibitem{lifl}
 S.~Qi, K.~K. Ramakrishnan, and M.~Lee, ``{LIFL}: A lightweight, event-driven
-  serverless platform for federated learning,'' in \emph{Proc. Mach. Learn. Syst. (MLSys)}, 2024.
+  serverless platform for federated learning,'' in \emph{Proc. MLSys}, 2024.
 
 \bibitem{tensordimm}
 Y.~Kwon, Y.~Lee, and M.~Rhu, ``{TensorDIMM}: A practical near-memory processing
   architecture for embeddings and tensor operations in deep learning,'' in
-  \emph{Proc. IEEE/ACM Int. Symp. Microarchit. (MICRO)}, 2019.
+  \emph{Proc. MICRO}, 2019.
 
 \bibitem{recnmp}
 L.~Ke \emph{et~al.}, ``{RecNMP}: Accelerating personalized recommendation with
-  near-memory processing,'' in \emph{Proc. Int. Symp. Comput. Archit. (ISCA)}, 2020.
+  near-memory processing,'' in \emph{Proc. ISCA}, 2020.
 
 \bibitem{pidcomm}
 S.~U. Noh \emph{et~al.}, ``{PID-Comm}: A fast and flexible collective
   communication framework for commodity processing-in-{DIMM} devices,'' in
-  \emph{Proc. Int. Symp. Comput. Archit. (ISCA)}, 2024.
+  \emph{Proc. ISCA}, 2024.
 
 \bibitem{flagger}
 X.~Pan \emph{et~al.}, ``Flagger: Cooperative acceleration for large-scale
-  cross-silo federated learning aggregation,'' in \emph{Proc. Int. Symp.
-  Comput. Archit. (ISCA)}, 2024.
+  cross-silo federated learning aggregation,'' in \emph{Proc. ISCA}, 2024.
 
 \bibitem{fedbuff}
 J.~Nguyen \emph{et~al.}, ``Federated learning with buffered asynchronous
-  aggregation,'' in \emph{Proc. Int. Conf. Artif. Intell. Statist. (AISTATS)}, 2022.
+  aggregation,'' in \emph{Proc. AISTATS}, 2022.
 
 \bibitem{sparsecomm}
 A.~F. Aji and K.~Heafield, ``Sparse communication for distributed gradient
-  descent,'' in \emph{Proc. Conf. Empirical Methods Natural Lang. Process. (EMNLP)}, 2017.
+  descent,'' in \emph{Proc. EMNLP}, 2017.
 
 \bibitem{zsim}
 D.~Sanchez and C.~Kozyrakis, ``{ZSim}: Fast and accurate microarchitectural
-  simulation of thousand-core systems,'' in \emph{Proc. Int. Symp. Comput.
-  Archit. (ISCA)}, 2013.
+  simulation of thousand-core systems,'' in \emph{Proc. ISCA}, 2013.
 
 \bibitem{ramulator}
 Y.~Kim, W.~Yang, and O.~Mutlu, ``Ramulator: A fast and extensible {DRAM}

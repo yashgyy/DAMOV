@@ -636,3 +636,19 @@ not guaranteed to run on core t.
   contiguous split; "This layout alone yields the dense gains" replaced by placement + per-unit
   traversal), contribution (i), Section III baseline (iii) defined, Table III v1 "Without the
   Rules", conclusion. 4 pages, no overfull lines. Other review items not done (user's choice).
+- **CAL letter, cuts + honest minimum (22 Dec, after the sixth review):** abstract cut to three
+  numbers (1.9-2.9x vs host on HMC, 1.2-2.1x vs contiguous client-major, 32-36% energy) + "most of
+  the gain is per-unit assignment, which also works with aligned per-client buffers" + "sparse and
+  streaming mixed"; 400 Gb/s removed from abstract/intro/conclusion (one sentence in IV-A).
+  Motivation now energy and host memory bandwidth freed. New baseline (iv) CM-aligned (= ndp_cmv) and a
+  "Traversal versus placement" paragraph in IV-A (1.32-1.99x over CM; Eq. 2 adds 0.93-1.25x, geomean
+  1.06x, rated 1.06-1.09x; row-hit 74-75% both, CM 44%). Configurations 816 (setup only; dropped
+  from contributions). DDR5 bound in Limitations (12 ch DDR5-4800, 461 GB/s, 1.5 GB in 3.3 ms vs
+  13.7 ms ALIGNAGG rated). In-order subsection folded into Limitations. Sparse/fold subsection
+  shortened. Text fixes: server-side novelty wording, 240 GB/s per direction, S defined in II-C,
+  contribution (i) grammar, T multiple of P, Fig. 1 numbered from 0, physical contiguity/huge pages,
+  scatter-gather DMA (12.5k entries ResNet-50), XOR-hashed mappings, sparse privacy wording, skew
+  distributions named, Table III v1 dense 64 = 5.74-5.88, Fig. 2 bigger markers, Fig. 3 value labels
+  removed, Table II caption says ranges hold without the dagger rows. Venue names abbreviated in the
+  references to keep 4 pages. Not done: issue 3 (what limits ALIGNAGG), McPAT core power, ndp_cmv fold.
+  The ESL version (paper/esl) is not updated.

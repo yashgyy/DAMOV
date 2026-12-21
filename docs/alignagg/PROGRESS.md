@@ -777,3 +777,6 @@ not guaranteed to run on core t.
   AlignAgg is energy and the memory bandwidth it frees, not speed. ..."). Kept around it: "AlignAgg
   beats the host only with at least one core per unit" and the K = 128 cube sentence (Table II's
   dagger points to it). In-order AlignAgg runs: not doing (user's decision). 4 pages.
+- **CAL polish (21 Dec 2026):** IV-C fold sentence split after "row conflicts" ("In exchange,
+  AlignAgg-I uses 6.4-7.3% less energy"); Fig. 3 fold group labelled "Fold (AlignAgg-I)" on the x
+  axis (caption note removed); abstract adds "and an index-interleaved variant for streaming". 4 pages.

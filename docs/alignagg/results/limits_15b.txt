@@ -1,0 +1,16 @@
+# Step 15b: Ramulator stats, ResNet-18, K = 32, 64 cores (host: 64 cores on HMC). Core stats (instrs, uops,
+# loadStallsTotal) did not print: the awk keys did not match zsim.out; IPC comes from final_results.csv.
+# Note: read_bandwidth / maximum_internal_bandwidth are not usable: read_transaction_bytes counts 256 B
+# per 64 B request (payload flits) and uses the rated tCK (0.8 ns) even under DAMOV clocking.
+# run           dram_cycles  read_requests  queueing_latency_avg  read_req_queue_length_avg  read_latency_avg
+aav2/ndp_aa     19060000     24171979       3.103569              50.491862                  0
+main/ndp_cm     34980000     24160161       12.703850             41.454744                  0
+cmv/ndp_cmv     18980000     24183582       2.821327              49.735468                  0
+r_ndp/ndp_aa    17161430     24171776       3.190255              56.534062                  0
+r_ndp/ndp_cm    33078072     24160262       12.738431             43.601004                  0
+r_cmv/ndp_cmv   18223929     24183901       3.252362              52.679579                  0
+hosthmc/host    45303000     24128087       99.579363             102.677867                 216.829544
+# Reading (HMC_4GB: 32 vaults x 8 banks): AlignAgg keeps about 50 requests in the vault controllers
+# (0.8 per core, 1.6 per vault) with 2.8 cycles of queueing; host 103 requests, 100 cycles of queueing.
+# AlignAgg-I per core: IPC 0.41 of 4-wide, 20 instructions per line, one line per 49 cycles.
+# => NDP is bound by the cores' memory-level parallelism, not by the vaults.

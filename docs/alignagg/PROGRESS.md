@@ -690,3 +690,9 @@ not guaranteed to run on core t.
   AlignAgg-I. Letter: [15a] placeholders replaced by "32-36%", Table II energy columns now
   AlignAgg's, IV-B energy sentences now AlignAgg (133.71 mJ, 64% less at 25 pJ/bit). 4 pages.
   Next: Step 15b (what limits NDP).
+- **Step 15b done (22 Dec):** `results/limits_15b.txt`. AlignAgg's vault controllers hold about 50
+  requests (0.8 per core, 1.6 per vault of 8 banks), 2.8 cycles queueing (client-major 12.7, host
+  103 requests / 100 cycles, read latency 217 cycles). NDP is bound by the cores' memory-level
+  parallelism, not the cube. Ramulator's read_bandwidth stat is unusable (counts 256 B per request,
+  uses the rated tCK). Core stats did not print (awk keys); not needed. Letter: one sentence in IV-A;
+  trims (host 14% duplicate in Limitations, a Table III sentence, Fig. 2 height). 4 pages. Step 15 done.

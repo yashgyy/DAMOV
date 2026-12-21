@@ -722,7 +722,14 @@ not guaranteed to run on core t.
   over the 9 configs) and 250 mW vs the DDR estimate at DDR5 speed ((371.6-134.2) mJ / (64 x 14.6 ms)).
   Cuts to stay at 4 pages: "Our hosts run SSE2 code" (in Section III already), the AlignAgg-I clause
   at the end of related work. 4 pages, no overfull lines.
-- **Step 16 (pending runs):** AlignAgg-I's gain explained as bank parallelism (see guide Step 16):
+- **Step 16 (dropped, code reverted):** AlignAgg-I's gain explained as bank parallelism (see guide Step 16):
   MobileNetV2 and ResNet-50 client strides are multiples of 8 slots, so all K copies of a block share
   one bank; ResNet-18 uses two. Layout 3 / `ndp_cmo` (odd stride) tests it. Code, `make testodd` and
   `make testcmv` pass here. Open: co-running experiment for the freed-bandwidth claim (not started).
+- **CAL round 2, item 2 (21 Dec 2026):** "we have not isolated its source" removed. The paragraph now
+  says AlignAgg-I is what makes fold-on-arrival possible (accumulator next to the ring slots), gives
+  its dense effect (0.93-1.25x, mean 1.06x) as model- and K-dependent, and says why the letter reports
+  AlignAgg (AlignAgg-I needs a scatter-gather list and K in advance). Contribution (i) and the
+  conclusion: "an index-interleaved placement serves fold-on-arrival". Step 16 runs not done; code
+  reverted (fedavg.c, Makefile, .gitignore, alignagg_configs.sh back to Step 15). Co-run experiment
+  deferred. 4 pages.

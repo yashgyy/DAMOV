@@ -36,9 +36,7 @@
 /* LAYOUT_CM_VAULT: client-major buffers (8 KB-aligned and padded, so block b of
  * every client is already in vault b % P) walked with the ALIGNAGG traversal. It
  * separates the work assignment from Eq. 2. Dense only. */
-/* LAYOUT_CMV_ODD: as LAYOUT_CM_VAULT, but the client stride is an odd number of
- * 8 KB slots, so the K copies of a block rotate over all banks of their vault. */
-enum { LAYOUT_CLIENT_MAJOR = 0, LAYOUT_ALIGNAGG = 1, LAYOUT_CM_VAULT = 2, LAYOUT_CMV_ODD = 3 };
+enum { LAYOUT_CLIENT_MAJOR = 0, LAYOUT_ALIGNAGG = 1, LAYOUT_CM_VAULT = 2 };
 enum { AFFINITY_THREAD_ID = 0, AFFINITY_CORE_ID = 1 };
 enum { VARIANT_DENSE = 0, VARIANT_FOLD = 1, VARIANT_SPARSE = 2 };
 
@@ -535,21 +533,19 @@ int main(int argc, char **argv) {
         fprintf(stderr, "VARIANT must be 0, 1 or 2\n");
         return 1;
     }
-    if (layout < LAYOUT_CLIENT_MAJOR || layout > LAYOUT_CMV_ODD ||
-        (layout >= LAYOUT_CM_VAULT && variant != VARIANT_DENSE)) {
-        fprintf(stderr, "LAYOUT must be 0, 1, 2 or 3 (2 and 3 only with the dense variant)\n");
+    if (layout < LAYOUT_CLIENT_MAJOR || layout > LAYOUT_CM_VAULT ||
+        (layout == LAYOUT_CM_VAULT && variant != VARIANT_DENSE)) {
+        fprintf(stderr, "LAYOUT must be 0, 1 or 2 (2 only with the dense variant)\n");
         return 1;
     }
 
     size_t nblk = padded_blocks(d);
     size_t dp   = nblk * BLOCK_W;
-    if (layout == LAYOUT_CMV_ODD && (nblk / P) % 2 == 0) dp += P * BLOCK_W;  /* odd slot stride */
     omp_set_num_threads(T);
     static const char *vname[] = {"dense", "fold", "sparse"};
     printf("fedavg: layout=%s variant=%s T=%d d=%zu (padded %zu) K=%zu affinity=%s\n",
            layout == LAYOUT_ALIGNAGG ? "alignagg" :
-           layout == LAYOUT_CM_VAULT ? "cm-vault" :
-           layout == LAYOUT_CMV_ODD ? "cm-vault-odd" : "client-major", vname[variant],
+           layout == LAYOUT_CM_VAULT ? "cm-vault" : "client-major", vname[variant],
            T, d, dp, K, affinity == AFFINITY_CORE_ID ? "core-id" : "thread-id");
 
     float *alpha = malloc(K * sizeof(float));

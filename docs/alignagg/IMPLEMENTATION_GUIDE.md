@@ -6748,7 +6748,11 @@ At DAMOV's 12 pJ/bit (HMC: 2 array + 8 logic + 2 link) the host uses 206.3 mJ (A
 35% less). At 25 pJ/bit, the DDRx figure of Salami et al. (DATE 2021, arXiv 2101.00969; HBM about 7),
 DRAM is 317.9 mJ and the host 371.6 mJ, so ALIGNAGG uses 64% less. The letter can give 35-64%.
 
-## Step 16: Where AlignAgg-I's gain comes from (bank stagger, CAL review round 2, item 2)
+## Step 16: Where AlignAgg-I's gain comes from (bank stagger, CAL review round 2, item 2) -- DROPPED
+
+**Status: not run (decided 21 Dec 2026).** The code below was reverted; the letter instead presents
+AlignAgg-I as the placement fold-on-arrival needs and no longer discusses the source of its dense gain.
+The bank analysis is kept as a hypothesis for the HPDC version.
 
 **Hypothesis.** Ramulator's HMC mapping is RoCoBaVa: byte-address bits 8-12 pick the vault, bits
 13-15 the bank (bank group x bank, 8 per vault), higher bits column and row. In AlignAgg (layout 2)

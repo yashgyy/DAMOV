@@ -3,7 +3,7 @@
 Source: `docs/alignagg/results/final_results.csv` (576 runs; ALIGNAGG = `fedavg_v2`, tag `aav2`;
 other designs from `main`). Speedup = time of the 1-core host run (same model, K, variant) / time.
 
-## Placeholders
+## Placeholders (early draft; superseded, see "Final ESL letter" at the end)
 
 | Placeholder | Value | Where it comes from |
 |---|---|---|
@@ -53,7 +53,7 @@ The y axis must reach about 40 (log scale recommended). pgfplots:
 | fold (S = 2) | 4.62 | 31.08 | 7.96 | 28.23 |
 
 - ALIGNAGG vs client-major NDP at 64 cores, dense: 1.22x-2.08x (all models, K).
-- Fold: client-major is 6-15% faster at 64 cores (up to 28% at 4 cores) (in-vault row conflicts); the paper claims only
+- Fold: client-major is 6-15% faster at 64 cores (the "up to 28% at 4 cores" was an outlier run, see repeats; dropped) (in-vault row conflicts); the paper claims only
   the memory saving for fold, which holds (43x).
 - Below 32 cores a core owns several vaults: ALIGNAGG is 87.5% remote at 4 cores and 50% at 16;
   at 4 cores NDP (1.73x) is behind the host (3.54x).
@@ -128,8 +128,9 @@ NDP: dense 17-21%, sparse/fold 54-77%. Energy within 1% of OOO NDP except sparse
   MobileNetV2 K=8/32/128: host 0.50/0.57/0.56, ALIGNAGG 0.94/1.47/1.63;
   ResNet-18: 0.56/0.63/0.66 vs 1.13/1.51/1.63; ResNet-50: 0.52/0.57/0.59 vs 1.09/1.46/1.62.
   Two 400 Gb/s ports = 0.8 Tb/s = 100 GB/s. ResNet-18 K=32: 1.5 GB/round, host 18.9 ms, ALIGNAGG 7.9 ms.
-- Bandwidth (ResNet-18, K=32, 64 cores): host on HMC 84 GB/s (26% of 320 GB/s internal),
-  ALIGNAGG 201 GB/s (63%). Client-major remote share 96.9% (31/32).
+- Bandwidth (ResNet-18, K=32, 64 cores, DAMOV clocking): host on HMC 84 GB/s (26% of 320 GB/s;
+  14% of the 614 GB/s the cube reaches at 1.92x its rated clock, as in the letter),
+  ALIGNAGG 201 GB/s (63%; 33% of 614 GB/s, as in the letter). Client-major remote share 96.9% (31/32).
 - Cycles per (K+1)*d word, ResNet-18: ALIGNAGG 0.060/0.049/0.047 (K=8/32/128); client-major
   0.090-0.092; HMC host (64 cores) 0.116-0.123.
 - Sparse bucketing on the server (`workloads/fedavg/analysis/bucket_cost.c`): generic 46 instr/pair,
@@ -147,7 +148,7 @@ Rate = 32 * d * 4 bytes / time, 2.4 GHz.
 | ResNet-18   | 0.29 Tb/s (pref) | 0.66 | 0.78 | 202 | 2.74x | 1.18x |
 | ResNet-50   | 0.32 Tb/s (no pref) | 0.60 | 0.79 | 204 | 2.44x | 1.32x |
 Without writes (same K, 64 cores): host 0.57/0.63/0.57, ALIGNAGG 1.47/1.51/1.46 Tb/s.
-Two 400 Gb/s ports = 0.8 Tb/s. Configurations in the letter: 744 + 12 = 756.
+Two 400 Gb/s ports = 0.8 Tb/s. Configurations in the letter at that point: 744 + 12 = 756 (final letter: 786, with the 30 rated-clock runs).
 
 ## Rated memory clock (sys.mem.ratedMemClock = true; dense, K = 32, 64 cores; `results/rated_raw.txt`)
 DAMOV's default ticks Ramulator per 2.4 GHz core cycle (DDR4 2.0x, HMC 1.92x above rated).
@@ -164,3 +165,38 @@ DAMOV's default ticks Ramulator per 2.4 GHz core cycle (DDR4 2.0x, HMC 1.92x abo
 | GB/s: AA, host on HMC, host DDR4 | 111, 40, 18.1 | 116, 45, 18.1 | 115, 41, 18.1 | |
 Bandwidth shares at the rated clock: AA 35-36% of 320 GB/s, host on HMC 12-14%, DDR4 host 94% of
 19.2 GB/s. Best hosts: plain host except ResNet-18 with arrival writes (prefetcher).
+
+## Final ESL letter (`paper/esl/main.tex`, 4 pages): every number and its source
+
+Conventions used in the letter:
+- Speed comparisons between designs are in x (> 1x = faster); percentages only for energy,
+  bandwidth and remote-access shares, and for a design compared with itself.
+- "The host" in comparisons = its fastest configuration (4/16/64 cores, with or without prefetcher)
+  for speed, and the 16-core host for energy (host energy differs by < 1% between 16 and 64 cores).
+  For dense updates on HMC the fastest host is the 64-core one in all 9 model/K cases.
+- Speedups such as 37.9x are over the 1-core DDR4 host running the same update type.
+- Main results use DAMOV's clocking (memory ticked per core cycle); key cases repeated at the rated clock.
+
+| Where | Claim | Source |
+|---|---|---|
+| Abstract, I | 97% of accesses remote for client-major, 64 cores | `remote_frac` 96.9% (31/32) |
+| Abstract, IV-A, Table II | 1.9-2.9x vs the 64-core host on HMC, dense, K = 8/32/128 | `hosthmc_raw.txt`, `hosthmc2_raw.txt` (1.88-2.93x) |
+| Abstract, Table II | 1.2-2.1x vs client-major, 64 cores | `final_results.csv` (1.22-2.08x) |
+| Abstract, Table II | 32-36% less energy than the host on that memory | 16-core HMC host: 32.5-35.8% (64-core host: 32.9-35.9%) |
+| Abstract, IV-A | rated clock, arrival writes: 0.41-0.42 Tb/s, 2.8-3.4x the host's rate (0.12-0.15 Tb/s), 1.20-1.35x client-major | `rated_raw.txt` |
+| IV-A, Fig. 2 | DDR4 host 6.9x at 16 cores; HMC host 16.0x at 64; client-major 20.6x; ALIGNAGG 37.9x (2.4x the HMC host), 0.2% remote | `final_results.csv`, `hosthmc_raw.txt` |
+| IV-A | bandwidth: host 14%, ALIGNAGG 33% of internal bandwidth (DAMOV clocking, 614 GB/s effective) | 84 and 201 GB/s, see bandwidth note above |
+| IV-A | fewer cores than units: 87.5% remote at 4 cores, 50% at 16; at 16 cores 7.5x vs 7.8x (HMC host) | `final_results.csv`, `hosthmc_raw.txt` |
+| IV-A, Table II | 4.2-5.7x vs the DDR4 host; ALIGNAGG time per word -22% from K = 8 to 128, others within 6% | `final_results.csv` |
+| IV-A | rated clock: 2.55-2.83x vs HMC host, 6.1-6.4x vs DDR4 (DDR4 at 94% of 19.2 GB/s), 1.80-1.93x vs client-major | `rated_raw.txt` |
+| IV-B | 397 M words (host 16 cores), 386 of 398 M (client-major), 0.73 M (ALIGNAGG); 133.6 / 145.5 / 206.3 mJ; prefetcher adds up to 14% | `final_energy.csv` |
+| IV-C, Fig. 3 | top-k ResNet-18: 17.3x / 17.5x; 3.1-3.2x vs HMC host; 1.26-1.34x vs client-major; 29-30% less energy | `final_results.csv`, `hosthmc_raw.txt`, `final_energy.csv` |
+| IV-C | all models/K: 1.23-1.38x vs client-major at 10%, 1.15-1.27x at 1% (ResNets) | `final_results.csv` |
+| IV-C | MobileNetV2 1%: HMC host 2.4x faster, ALIGNAGG 2.5-4.9x more energy, client-major 1.05-1.15x faster | `hosthmc_raw.txt`, `final_energy.csv` |
+| IV-C | fold: 43x less peak memory at K = 128; 1.9x vs HMC host; 26.5% less energy; client-major 1.06-1.15x faster at 64 cores; ALIGNAGG 0.83x at 16 cores | `final_results.csv`, Table III |
+| IV-D, Table III | medians of 3 runs where marked; dense 2% at 4 cores; v1 5.74 / 5.88 M cycles; fold row conflicts -63%, time -12%, 0.96x of client-major; sparse -26-28% cycles; 0.65x -> 0.89x (4 cores), 0.95x -> 1.28x (64 cores) | `repeats.csv`, v1ab/v2ab/v1sp/v2sp runs |
+| IV-E | in-order: slowdown 17-21% dense, 54-77% sparse/fold; 2.0-2.2x vs OOO HMC host; 1.65-1.71x vs in-order client-major; top-k 1.8-2.2x (ResNets); fold 1.07-1.09x; energy < 1% change except top-k 1% (up to 11%) | `inorder_raw.txt` |
+| III | 786 configurations = 576 + 72 + 24 + 72 + 12 + 30 | main, hosthmc, hosthmc2, in-order, arrival, rated |
+| III | NDP cores use 15-20% fewer core-seconds than the 16-core host (ResNet-18 508 vs 621 core-ms) | `final_results.csv` |
+| III | run-to-run: ALIGNAGG <= 1.4%, client-major <= 3.4%, one fold run 18% fast | `repeats.csv` |
+| III | hop penalty 6 / 5 memory cycles (4.8 / 4.0 ns rated), 3.9 hops average for client-major | Step 6, `final_results.csv` |

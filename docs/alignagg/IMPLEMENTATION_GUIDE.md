@@ -6515,3 +6515,150 @@ Tests: 14 checks (cache counting incl. filtered L1 hits and banked L3, last dump
 ignored, DRAM / network energy, summary, parameter override); 2 planted bugs caught.
 Output: `config_files/final/energy.csv` and a summary (ALIGNAGG 64 cores vs host 16 cores and vs
 client-major 64 cores, per model / K / variant).
+
+## Step 11: Extra experiments for the ESL letter
+
+All runs use the Step 5 tools: `scripts/alignagg_configs.sh` makes the configs and the manifest,
+`scripts/alignagg_run_budget.sh <manifest> <GB>` runs them under a memory budget (two chains in
+parallel with 33 GB each), and `scripts/alignagg_metrics.sh` / `scripts/alignagg_energy.sh` extract
+the results. Commands are run from `/DAMOV/simulator` in the container. Raw results are in
+`docs/alignagg/results/`; the numbers are in `PAPER_NUMBERS.md`.
+
+### 11a. Run-to-run variation (24 runs; `results/repeats.csv`)
+
+Two repeats of the Table III cases (MobileNetV2, K = 32, 4 and 64 cores, dense / fold2 / sparse1):
+
+```bash
+for r in 1 2; do bash scripts/alignagg_configs.sh --tag rep${r}_cm --designs ndp_cm --models mobilenetv2 --clients 32 --cores 4,64 --variants dense,fold2,sparse1; bash scripts/alignagg_configs.sh --tag rep${r}_aa --designs ndp_aa --models mobilenetv2 --clients 32 --cores 4,64 --variants dense,fold2,sparse1 --fedavg /DAMOV/workloads/fedavg/fedavg_v2; done
+```
+
+Result: ALIGNAGG varies by at most 1.4%, client-major by at most 3.4%, except one client-major fold
+run at 4 cores in the main sweep (18% faster than both repeats and the pilot). Table III uses medians.
+
+### 11b. Host on the same HMC as the NDP cores (72 + 24 runs)
+
+`--host-mem hmc` gives the host DAMOV's host template on the HMC instead of DDR4-2400:
+
+```bash
+bash scripts/alignagg_configs.sh --tag hosthmc --designs host,host_pref --host-mem hmc --cores 4,16,64 --clients 32
+bash scripts/alignagg_configs.sh --tag hosthmc2 --designs host,host_pref --host-mem hmc --cores 16,64 --clients 8,128 --variants dense
+```
+
+Results: `results/hosthmc_raw.txt`, `results/hosthmc2_raw.txt`. This host is the main baseline of
+the letter (for dense updates its fastest configuration is always 64 cores).
+
+### 11c. In-order NDP cores (72 runs; `results/inorder_raw.txt`)
+
+New designs `ndp_cm_io` and `ndp_aa_io` in `scripts/alignagg_configs.sh` (template
+`template_pim_inorder.cfg`, which got the `//networkOverhead = false;` line of the OOO template so
+the remote-vault penalty can be switched on):
+
+```bash
+bash scripts/alignagg_configs.sh --tag inorder_cm --designs ndp_cm_io --cores 4,16,64 --clients 32
+bash scripts/alignagg_configs.sh --tag inorder_aa --designs ndp_aa_io --cores 4,16,64 --clients 32 --fedavg /DAMOV/workloads/fedavg/fedavg_v2
+```
+
+### 11d. Arrival writes charged (12 runs; `results/arrive_raw.txt`)
+
+`workloads/fedavg/fedavg.c` with `-DFEDAVG_ARRIVE` (binary `fedavg_arrive`, kernel v2 otherwise):
+after a block of client k is read, the next round's block is written in its place, so every word is
+written once and read once in the measured region, as when a NIC writes the arriving updates.
+`agg_block_arrive` reads `v = src[j]`, accumulates `a * v`, then writes `src[j] = v + 1.0f`; the
+macro `AGG_BLOCK` selects it, and both calls in `fedavg_aggregate_ex` use `AGG_BLOCK`. Other
+binaries are unchanged. Makefile target:
+
+```make
+fedavg_arrive: fedavg.c
+	$(CC) $(CFLAGS) -DFEDAVG_V2 -DFEDAVG_ARRIVE -o $@ $<
+```
+
+```bash
+cd /DAMOV/workloads/fedavg && make fedavg_arrive && cd /DAMOV/simulator
+bash scripts/alignagg_configs.sh --tag arrive_host --designs host,host_pref --host-mem hmc --cores 64 --clients 32 --variants dense --fedavg /DAMOV/workloads/fedavg/fedavg_arrive
+bash scripts/alignagg_configs.sh --tag arrive_ndp --designs ndp_cm,ndp_aa --cores 64 --clients 32 --variants dense --fedavg /DAMOV/workloads/fedavg/fedavg_arrive
+```
+
+### 11e. Native analyses (no simulator; `workloads/fedavg/analysis/`)
+
+`skew.c` (per-unit load imbalance of sparse buckets under four skewed index distributions) and
+`bucket_cost.c` (instructions of server-side bucketing vs aggregation). Build and run commands are
+in `workloads/fedavg/analysis/README.md`.
+
+## Step 12: Rated memory clock (`sys.mem.ratedMemClock`)
+
+**Problem.** DAMOV's ZSim-Ramulator wrapper calls `wrapper->tick()` once per core cycle (its clock
+divider is commented out), and all templates use 2.4 GHz cores. DDR4-2400 (tCK 0.833 ns) therefore
+runs 2.0x and the HMC (tCK 0.8 ns) 1.92x faster than rated, and the hop penalty of 6 / 5 memory
+cycles is 2.5 / 2.1 ns instead of 4.8 / 4.0 ns. The main results keep DAMOV's clocking; the key
+configurations are repeated at the rated clock.
+
+**Change** (default off, so all earlier runs are unchanged):
+
+`simulator/src/ramulator_mem_ctrl.h`, in the class members and after `tick`:
+
+```cpp
+    unsigned long long tickCounter = 0;
+    // ALIGNAGG: rated memory clock (sys.mem.ratedMemClock). Off by default, as in
+    // DAMOV: Ramulator then advances one memory cycle per core cycle.
+    bool ratedClock = false;
+    long long clkAcc = 0, cpuFs = 0, memFs = 0;   // femtoseconds
+...
+    uint32_t tick(uint64_t cycle);
+    // On: advance Ramulator at its own clock (tCK) instead of once per core cycle.
+    void setRatedClock(bool on, unsigned coreFreqMHz);
+```
+
+`simulator/src/ramulator_mem_ctrl.cpp`:
+
+```cpp
+void Ramulator::setRatedClock(bool on, unsigned coreFreqMHz) {
+  ratedClock = on;
+  cpuFs = (long long)(1e9 / coreFreqMHz);
+  memFs = (long long)(tCK * 1e6);
+  clkAcc = 0;
+  info("[RAMULATOR] rated memory clock: %s (core %lld fs, memory %lld fs per cycle)",
+       on ? "on" : "off", cpuFs, memFs);
+}
+// in tick(), replacing the single wrapper->tick():
+  if (!ratedClock || memFs <= 0) {
+    wrapper->tick();
+  } else {
+    clkAcc += cpuFs;
+    while (clkAcc >= memFs) { clkAcc -= memFs; wrapper->tick(); }
+  }
+```
+
+`simulator/src/init.cpp`, after `zinfo -> ramulator = static_cast<Ramulator*>(mem);` (in the memory
+controller setup, where `frequency` is defined; not inside `BuildCacheBank`):
+
+```cpp
+        zinfo->ramulator->setRatedClock(config.get<bool>("sys.mem.ratedMemClock", false), frequency);
+```
+
+Check after rebuilding: `grep -c ratedClock` gives 1 / 2 / 1 for the .h / .cpp / init.cpp
+(case-sensitive). Clock test (host DDR4, 16 cores, tiny, K = 8): off 2,672,451 cycles at 35.1 GB/s
+(above the 19.2 GB/s peak); on 5,350,728 cycles at 17.5 GB/s (91% of peak).
+
+**Runs (30; `results/rated_raw.txt`):** dense, K = 32, 64 cores, all three models.
+
+```bash
+C="--cores 64 --clients 32 --variants dense"; V=/DAMOV/workloads/fedavg/fedavg_v2; A=/DAMOV/workloads/fedavg/fedavg_arrive
+bash scripts/alignagg_configs.sh --tag r_hmc_host --designs host,host_pref --host-mem hmc $C --fedavg $V > /dev/null && bash scripts/alignagg_configs.sh --tag r_ndp --designs ndp_cm,ndp_aa $C --fedavg $V > /dev/null && bash scripts/alignagg_configs.sh --tag r_ddr4 --designs host,host_pref $C --fedavg $V > /dev/null && bash scripts/alignagg_configs.sh --tag r_arr_host --designs host,host_pref --host-mem hmc $C --fedavg $A > /dev/null && bash scripts/alignagg_configs.sh --tag r_arr_ndp --designs ndp_cm,ndp_aa $C --fedavg $A > /dev/null
+for t in r_hmc_host r_ndp r_ddr4 r_arr_host r_arr_ndp; do sed -i 's/^\([[:space:]]*\)ramulatorConfig = \(.*\)$/&\n\1ratedMemClock = true;/' config_files/$t/*/64/*.cfg; done
+```
+
+Check before running (expected 30, 6, 6, 6, 6):
+
+```bash
+grep -l 'ratedMemClock = true' config_files/r_*/*/64/*.cfg | wc -l && grep -l 'DDR4-config' config_files/r_ddr4/*/64/*.cfg | wc -l && grep -l 'HMC-config' config_files/r_hmc_host/*/64/*.cfg | wc -l && grep -c fedavg_arrive config_files/r_arr_host/manifest.csv config_files/r_arr_ndp/manifest.csv
+```
+
+After the runs every log must contain `rated memory clock: on`, with memory 800000 fs per cycle (HMC)
+or 833333 fs (DDR4):
+
+```bash
+grep -h 'rated memory clock' zsim_stats/r_*/*/64/*.log | sort | uniq -c
+```
+
+Result: ALIGNAGG 2.55-2.83x vs the HMC host, 6.1-6.4x vs DDR4 (DDR4 host at 94% of 19.2 GB/s),
+1.80-1.93x vs client-major; energy unchanged; with arrival writes 0.41-0.42 Tb/s (one 400 Gb/s port).

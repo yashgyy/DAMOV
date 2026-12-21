@@ -16,9 +16,13 @@ this branch under `workloads/fedavg/`, identical to the guide.
 | 4 | Extensions: fold-on-arrival and sparse top-k | Done | 411 + 392 + 919 checks + 4 end-to-end; 2 ZSim smoke runs | 2026-12-12 |
 | 5 | Register the workload with DAMOV-SIM (config generator, runner, checker) | Done | 38 unit checks (bash); 8-run ZSim mini-sweep (C1–C5); prefetcher fix at 4/16/32/64 cores; DDR4 host smoke run | 2026-12-12 |
 | 6 | Remote-vault penalty actually applied; correct for 64 NDP cores | Done | Ramulator test (6 runs, T1–T6) + ZSim runs at 4/32/64 cores | 2026-12-12 |
-| 7 | Run the sweep | Running (7e-2: full sweep under 68 GB) | checker C1–C5 on every batch | — |
-| 8 | Extract metrics and energy, fill in the paper | Tool done (8a passed); waiting for sweep + energy parameters | 26 checks + run on `cal` | — |
+| 7 | Run the sweep | Done (main 576/576, aav2 144/144) | checker C1–C5 on every batch | — |
+| 8 | Extract metrics and energy, fill in the paper | Done (see Steps 10 and 13) | 26 checks + run on `cal` | — |
 | 9 | Kernel v2 for ALIGNAGG (vault interleaving, fold accumulator placement) | Done (v2 final; aav2 144/144) | 1152 checks + 9 end-to-end; v1 tests unchanged | — |
+| 10 | Final results and energy (DAMOV energy model) | Done | 14 energy checks; 576/576 runs, 0 missing | 2026-12-14 |
+| 11 | Extra experiments for the ESL letter (repeats, host on HMC, in-order NDP, arrival writes) | Done | repeats 24, hosthmc 72, hosthmc2 24, in-order 72, arrival 12 runs | 2026-12-16 |
+| 12 | Rated memory clock switch (`sys.mem.ratedMemClock`) and rated-clock runs | Done | clock test (off 35.1 GB/s, on 17.5 GB/s); 30 runs, all log "rated memory clock: on" | 2026-12-16 |
+| 13 | ESL letter (4 pages, 786 configurations) | Done; ready to submit after venue checks | all claims checked against `results/`; 4 pages, no overfull lines, all 23 references cited | 2026-12-21 |
 
 The plan was renumbered on 2026-12-12: Step 2 ("verify mapping and pinning") was split into
 Step 2 (fix thread-to-core assignment in the workload) and Step 3 (Ramulator counters and

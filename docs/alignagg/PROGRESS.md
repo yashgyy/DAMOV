@@ -666,3 +666,15 @@ not guaranteed to run on core t.
   15b what limits NDP (Ramulator latency / queue / bandwidth + core instrs, uops, load stalls; 7 runs),
   15c DDR5 energy estimate done without runs: host 206.3 mJ at 12 pJ/bit, 371.6 mJ at 25 pJ/bit
   (Salami et al. DATE 2021) vs ALIGNAGG 133.6 mJ: 35-64% less. Waiting for 15a/15b output.
+- **CAL letter, names swapped (22 Dec, eighth review):** AlignAgg = aligned per-client buffers +
+  per-unit traversal (was AlignAgg-C, the ndp_cmv runs); AlignAgg-I = Eq. 2 interleaved placement
+  (was AlignAgg, the ndp_aa runs; used for fold, in-order, energy until 15a). Headline speed now
+  AlignAgg: 2.0-2.4x vs HMC host, 4.5-5.5x vs DDR4 host, 1.3-1.8x vs CM (without dagger rows; exact
+  CM/C 1.320-1.843, host/C 1.99-2.40); rated 2.40-2.59x / 5.7-6.0x / 1.68-1.81x; Table II speed columns
+  recomputed for AlignAgg, column I = speedup of -I over AlignAgg, energy columns labelled -I.
+  AlignAgg advantages stated: one DMA transfer per client, no K needed. Sparse noted as independent
+  of the dense placement (bucket_of in fedavg.c). MobileNetV2 trend (0.93/1.08/1.25) given as a
+  possible cause, ResNet-18 flat. DDR energy: 25 pJ/bit (Salami et al., DATE 2021) -> host 371.6 mJ,
+  -I 64% less. 133.56 / 206.29 mJ written unrounded. 11% per 400 Gb/s port, grows with ports/tasks.
+  DDR5 bound now vs AlignAgg 14.6 ms (rated, ResNet-18 K=32). **Red [15a] placeholders** in the
+  abstract and conclusion for AlignAgg's energy: fill after Step 15a. 4 pages, no overfull lines.

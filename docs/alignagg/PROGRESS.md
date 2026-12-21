@@ -629,3 +629,10 @@ not guaranteed to run on core t.
   aggregation; HMC near-data results become the baselines. Literature check in
   `LITERATURE_INDRAM.md`: no prior FL server aggregation in PIM/PUD found; novelty = FL mapping
   (mod 2^R masked sums, subarray-aligned arrival layout, streaming accumulation, dropout subtract).
+- **CAL letter, minimal honest fix (22 Dec):** the `ndp_cmv` results stay out of the letter, but the
+  sentences they contradict were reworded (no numbers changed): abstract (97% remote is due to
+  contiguous ranges, not the per-client layout; ALIGNAGG = placement + each core aggregates only its
+  unit's blocks; baseline "client-major NDP with contiguous ranges"), Section I (natural layout +
+  contiguous split; "This layout alone yields the dense gains" replaced by placement + per-unit
+  traversal), contribution (i), Section III baseline (iii) defined, Table III v1 "Without the
+  Rules", conclusion. 4 pages, no overfull lines. Other review items not done (user's choice).

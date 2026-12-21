@@ -6715,3 +6715,35 @@ Report cycles, remote fraction and the Ramulator row statistics (`row_hits`, `ro
 - Conclusion: most of the gain is the vault-aware work assignment; Eq. 2's intra-vault order adds a
   few percent at 64 cores, and not through row-buffer hits (CMV has fewer row conflicts than ALIGNAGG
   in some 64-core cases yet is slower).
+
+## Step 15: Open items of the CAL letter (energy of AlignAgg-C, DDR5 energy, what limits NDP)
+
+**15a. Energy of AlignAgg-C (`ndp_cmv`).** No code change; the Step 10b energy script reads the
+cmv stats (from `/DAMOV/simulator`):
+
+```bash
+bash scripts/alignagg_energy.sh config_files/cmv/manifest.csv
+bash scripts/alignagg_energy.sh config_files/r_cmv/manifest.csv
+cat config_files/cmv/energy.csv config_files/r_cmv/energy.csv
+```
+
+**15b. What limits NDP (read-only).** Ramulator latency, queueing and bandwidth, and the cores'
+instructions, micro-ops and load stalls (summed over cores, last dump), for ResNet-18, K = 32,
+64 cores: AlignAgg, client-major and AlignAgg-C at DAMOV clocking and at the rated clock, and the
+host on HMC. Little's law (requests in flight = request rate x latency) then says whether the
+cores run out of load-queue/ROB slots (32 loads / 128 uops per core) or the vaults saturate.
+
+```bash
+for f in aav2/ndp_aa main/ndp_cm cmv/ndp_cmv r_ndp/ndp_aa r_ndp/ndp_cm r_cmv/ndp_cmv hosthmc/host; do
+  p=zsim_stats/$f/64/resnet18_K32_dense; echo "== $f"
+  [ -f $p.ramulator.stats ] || { echo missing; continue; }
+  grep -E '\.(read_latency_avg|queueing_latency_avg|read_req_queue_length_avg|read_bandwidth|maximum_internal_bandwidth|read_requests|dram_cycles) ' $p.ramulator.stats | awk '{print $1, $2}'
+  awk '/^===/{delete s} $1=="instrs:"||$1=="uops:"||$1=="loadStallsTotal:"{s[$1]+=$2} END{for(k in s) print k, s[k]}' $p.zsim.out
+done
+```
+
+**15c. DDR5 host energy (no runs).** Host DRAM traffic x a cited DDRx energy per bit, plus the
+host's measured cache energy. ResNet-18, K = 32, 16-core host: 24.84 M requests x 64 B = 12.72 Gbit.
+At DAMOV's 12 pJ/bit (HMC: 2 array + 8 logic + 2 link) the host uses 206.3 mJ (ALIGNAGG 133.6 mJ,
+35% less). At 25 pJ/bit, the DDRx figure of Salami et al. (DATE 2021, arXiv 2101.00969; HBM about 7),
+DRAM is 317.9 mJ and the host 371.6 mJ, so ALIGNAGG uses 64% less. The letter can give 35-64%.

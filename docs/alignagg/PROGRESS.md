@@ -662,3 +662,7 @@ not guaranteed to run on core t.
   losing" -> "reduce its losses"; in-order back in IV-A; throughput sentence cut; top-k 17.3/17.5x
   and fold 28.2x (CM 31.1x) restored; freed bandwidth: 50 GB/s = about 11% of a 12-ch DDR5 socket.
   35.3% kept (unrounded 35.25%). 4 pages, no overfull lines. HPDC plan in `HPDC_PLAN.md`.
+- **Step 15 started (22 Dec):** 15a energy of AlignAgg-C (energy script on cmv / r_cmv manifests),
+  15b what limits NDP (Ramulator latency / queue / bandwidth + core instrs, uops, load stalls; 7 runs),
+  15c DDR5 energy estimate done without runs: host 206.3 mJ at 12 pJ/bit, 371.6 mJ at 25 pJ/bit
+  (Salami et al. DATE 2021) vs ALIGNAGG 133.6 mJ: 35-64% less. Waiting for 15a/15b output.

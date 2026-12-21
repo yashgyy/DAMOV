@@ -6663,7 +6663,7 @@ grep -h 'rated memory clock' zsim_stats/r_*/*/64/*.log | sort | uniq -c
 Result: ALIGNAGG 2.55-2.83x vs the HMC host, 6.1-6.4x vs DDR4 (DDR4 host at 94% of 19.2 GB/s),
 1.80-1.93x vs client-major; energy unchanged; with arrival writes 0.41-0.42 Tb/s (one 400 Gb/s port).
 
-## Step 13: Aligned client-major baseline (`ndp_cmv`, CAL review issue 1)
+## Step 14: Aligned client-major baseline (`ndp_cmv`, CAL review issue 1)
 
 **Why.** Our client-major buffers are allocated 8 kB-aligned (`posix_memalign(..., P*B)`) and padded
 to whole rows of P blocks (`dp = padded_blocks(d) * 64`), so block b of every client is already in
@@ -6674,7 +6674,7 @@ vault (the K copies of a block are adjacent; in client-major they are a whole cl
 The new layout 2 (`cm-vault`) keeps the client-major buffers and uses ALIGNAGG's traversal, so
 ALIGNAGG vs `ndp_cmv` isolates (b), and `ndp_cmv` vs `ndp_cm` isolates (a).
 
-**Code** (`docs/alignagg/patches/step13_cmv.patch`; apply from `/DAMOV` with `patch -p1`):
+**Code** (`docs/alignagg/patches/step14_cmv.patch`; apply from `/DAMOV` with `patch -p1`):
 - `workloads/fedavg/fedavg.c`: `LAYOUT_CM_VAULT = 2` in the layout enum. No kernel change is needed:
   `block_off` already gives client-major offsets for any layout other than ALIGNAGG, and
   `fedavg_aggregate_ex` uses the vault traversal for any layout other than client-major. `main`

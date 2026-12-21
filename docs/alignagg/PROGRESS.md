@@ -23,7 +23,7 @@ this branch under `workloads/fedavg/`, identical to the guide.
 | 11 | Extra experiments for the ESL letter (repeats, host on HMC, in-order NDP, arrival writes) | Done | repeats 24, hosthmc 72, hosthmc2 24, in-order 72, arrival 12 runs | 2026-12-16 |
 | 12 | Rated memory clock switch (`sys.mem.ratedMemClock`) and rated-clock runs | Done | clock test (off 35.1 GB/s, on 17.5 GB/s); 30 runs, all log "rated memory clock: on" | 2026-12-16 |
 | 13 | ESL letter (4 pages, 786 configurations) | Done; ready to submit after venue checks | all claims checked against `results/`; 4 pages, no overfull lines, all 23 references cited | 2026-12-21 |
-| 14 | Aligned client-major baseline `ndp_cmv` (CAL review issue 1) | Running (14a-14e done in the container; 14f: 30 runs) | 27 checks + end-to-end; planted bug caught | — |
+| 14 | Aligned client-major baseline `ndp_cmv` (CAL review issue 1) | Done (30 runs) | 27 checks + end-to-end; planted bug caught; 30/30 runs | 2026-12-22 |
 
 The plan was renumbered on 2026-12-12: Step 2 ("verify mapping and pinning") was split into
 Step 2 (fix thread-to-core assignment in the workload) and Step 3 (Ramulator counters and
@@ -615,3 +615,13 @@ not guaranteed to run on core t.
 - **Step 14f/14g (22 Dec):** configs checked (28 / 4 manifest lines; rated clock on in 3 r_cmv and 0
   cmv configs; hop penalty on in 30; 30 commands use fedavg_cmv, layout 2, core-id affinity).
   Running: `cmv.log` (27, 33 GB) and `r_cmv.log` (3, 33 GB), no failures at start.
+- **Step 14h results (22 Dec):** 30/30 runs (`results/cmv_raw.txt`, row stats in
+  `results/cmv_rowstats.txt`; table in PAPER_NUMBERS.md). CMV remote fraction equals ALIGNAGG's
+  (87.5% / 50% / 0.1-0.7%). Geomean CM/CMV 1.27 / 1.28 / 1.60 (4/16/64 cores); CMV/AA 1.017 / 1.024 /
+  1.057 (64-core range 0.93-1.25); rated clock CMV/AA 1.06-1.09. About 90% of ALIGNAGG's gain over
+  client-major (log scale) comes from vault-aware work assignment on aligned buffers; Eq. 2's order
+  adds a few percent, mostly at 64 cores. Row-buffer hit rates of CMV and AA are equal (about 74-75%;
+  CM 24-50%), so Eq. 2's 64-core gain is not row locality. **Reviewer issue 1 holds.** Framing for
+  CAL: contribution = vault-aware aggregation (aligned per-client buffers + traversal by vault) and
+  its rules (traversal for T < P, fold accumulator placement, per-vault sparse buckets); Eq. 2 is an
+  optional layout with a modest extra gain at 64 cores. Next: Step 15 (host MSHR sweep).

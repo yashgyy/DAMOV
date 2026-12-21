@@ -6674,7 +6674,7 @@ vault (the K copies of a block are adjacent; in client-major they are a whole cl
 The new layout 2 (`cm-vault`) keeps the client-major buffers and uses ALIGNAGG's traversal, so
 ALIGNAGG vs `ndp_cmv` isolates (b), and `ndp_cmv` vs `ndp_cm` isolates (a).
 
-**Code** (`docs/alignagg/patches/step14_cmv.patch`; apply from `/DAMOV` with `patch -p1`):
+**Code** (applied as manual edits 14a-14d; `docs/alignagg/patches/step14_cmv.patch` holds the same change):
 - `workloads/fedavg/fedavg.c`: `LAYOUT_CM_VAULT = 2` in the layout enum. No kernel change is needed:
   `block_off` already gives client-major offsets for any layout other than ALIGNAGG, and
   `fedavg_aggregate_ex` uses the vault traversal for any layout other than client-major. `main`
@@ -6705,3 +6705,13 @@ sed -i 's/^\([[:space:]]*\)ramulatorConfig = \(.*\)$/&\n\1ratedMemClock = true;/
 
 Report cycles, remote fraction and the Ramulator row statistics (`row_hits`, `row_misses`,
 `row_conflicts`) for `ndp_cmv`, and the same statistics for `ndp_cm` and `ndp_aa` of the main sweep.
+
+**Results (14h).** 30/30 runs; raw lines in `results/cmv_raw.txt`, Ramulator row stats of `ndp_cm`,
+`ndp_aa` and `ndp_cmv` in `results/cmv_rowstats.txt`, full table in PAPER_NUMBERS.md.
+- `ndp_cmv` has the same remote fraction as ALIGNAGG and the same row-buffer hit rate (about 74-75%,
+  vs 24-50% for client-major).
+- Geomean speedup of `ndp_cmv` over `ndp_cm`: 1.27x / 1.28x / 1.60x at 4 / 16 / 64 cores. ALIGNAGG over
+  `ndp_cmv`: 1.017x / 1.024x / 1.057x (64 cores: 0.93x-1.25x); rated clock, K = 32: 1.06x-1.09x.
+- Conclusion: most of the gain is the vault-aware work assignment; Eq. 2's intra-vault order adds a
+  few percent at 64 cores, and not through row-buffer hits (CMV has fewer row conflicts than ALIGNAGG
+  in some 64-core cases yet is slower).

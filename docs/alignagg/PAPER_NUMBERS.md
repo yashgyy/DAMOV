@@ -200,3 +200,49 @@ Conventions used in the letter:
 | III | NDP cores use 15-20% fewer core-seconds than the 16-core host (ResNet-18 508 vs 621 core-ms) | `final_results.csv` |
 | III | run-to-run: ALIGNAGG <= 1.4%, client-major <= 3.4%, one fold run 18% fast | `repeats.csv` |
 | III | hop penalty 6 / 5 memory cycles (4.8 / 4.0 ns rated), 3.9 hops average for client-major | Step 6, `final_results.csv` |
+
+## Aligned client-major baseline `ndp_cmv` (Step 14, CAL review issue 1; `results/cmv_raw.txt`, `results/cmv_rowstats.txt`)
+CMV = client-major buffers (8 kB-aligned, padded) walked by vault (layout 2). CM and AA from `final_results.csv`.
+CM/CMV = gain from vault-aware work assignment; CMV/AA = extra gain from Eq. 2's intra-vault order (>1 means AA faster).
+| cores | model | K | CM cycles | CMV cycles | AA cycles | CM/CMV | CMV/AA | CMV remote |
+|---|---|---|---|---|---|---|---|---|
+| 4 | mobilenetv2 | 128 | 649958826 | 498909096 | 495768662 | 1.303 | 1.006 | 87.5% |
+| 4 | mobilenetv2 | 32 | 163648705 | 127128610 | 125488536 | 1.287 | 1.013 | 87.5% |
+| 4 | mobilenetv2 | 8 | 42658428 | 34158653 | 32948515 | 1.249 | 1.037 | 87.5% |
+| 4 | resnet18 | 128 | 2084978814 | 1660698753 | 1651378647 | 1.255 | 1.006 | 87.5% |
+| 4 | resnet18 | 32 | 548018762 | 422908396 | 418508547 | 1.296 | 1.011 | 87.5% |
+| 4 | resnet18 | 8 | 131458585 | 113048640 | 109928567 | 1.163 | 1.028 | 87.5% |
+| 4 | resnet50 | 128 | 5341648869 | 3637298739 | 3610658603 | 1.469 | 1.007 | 87.5% |
+| 4 | resnet50 | 32 | 1306748668 | 927038736 | 915088651 | 1.410 | 1.013 | 87.5% |
+| 4 | resnet50 | 8 | 262068589 | 249278679 | 240398368 | 1.051 | 1.037 | 87.5% |
+| 16 | mobilenetv2 | 128 | 149689146 | 114188118 | 113158003 | 1.311 | 1.009 | 50.1% |
+| 16 | mobilenetv2 | 32 | 38749110 | 29328776 | 28738824 | 1.321 | 1.021 | 50.2% |
+| 16 | mobilenetv2 | 8 | 10338773 | 8108515 | 7838369 | 1.275 | 1.034 | 50.5% |
+| 16 | resnet18 | 128 | 505528782 | 380038339 | 377358003 | 1.330 | 1.007 | 50.1% |
+| 16 | resnet18 | 32 | 127318948 | 97348591 | 95858472 | 1.308 | 1.016 | 50.2% |
+| 16 | resnet18 | 8 | 32548366 | 26918591 | 26188435 | 1.209 | 1.028 | 50.4% |
+| 16 | resnet50 | 128 | 1067959249 | 832698200 | 825137990 | 1.283 | 1.009 | 50.1% |
+| 16 | resnet50 | 32 | 276039063 | 221758435 | 210128382 | 1.245 | 1.055 | 49.9% |
+| 16 | resnet50 | 8 | 73509008 | 59358547 | 57288357 | 1.238 | 1.036 | 50.4% |
+| 64 | mobilenetv2 | 128 | 43968794 | 26248031 | 21088324 | 1.675 | 1.245 | 0.1% |
+| 64 | mobilenetv2 | 32 | 10158796 | 6328488 | 5867916 | 1.605 | 1.078 | 0.3% |
+| 64 | mobilenetv2 | 8 | 2808987 | 2128048 | 2298106 | 1.320 | 0.926 | 0.7% |
+| 64 | resnet18 | 128 | 139378951 | 69918134 | 70358042 | 1.993 | 0.994 | 0.1% |
+| 64 | resnet18 | 32 | 34989085 | 18988248 | 19068072 | 1.843 | 0.996 | 0.2% |
+| 64 | resnet18 | 8 | 9478714 | 6468420 | 6338049 | 1.465 | 1.021 | 0.5% |
+| 64 | resnet50 | 128 | 294879344 | 174318643 | 154847933 | 1.692 | 1.126 | 0.1% |
+| 64 | resnet50 | 32 | 74449051 | 49708434 | 43098781 | 1.498 | 1.153 | 0.2% |
+| 64 | resnet50 | 8 | 20649012 | 14468142 | 14358111 | 1.427 | 1.008 | 0.5% |
+
+Geomeans CM/CMV: 1.270 (4 cores), 1.279 (16), 1.601 (64), 1.375 (all 27). CMV/AA: 1.017, 1.024, 1.057, 1.033.
+Share of AA's gain over CM (log scale) that comes from work assignment: 93% (4), 91% (16), 89% (64 cores).
+CMV/AA range: 1.006-1.037 (4), 1.007-1.055 (16), 0.926-1.245 (64; above 1.1 only MobileNetV2 K=128 and ResNet-50 K=32/128).
+Run-to-run variation (11a) is about 1.4-3.4%, so 4- and 16-core CMV/AA differences are mostly within noise.
+Rated clock (K = 32, 64 cores), cycles CM / CMV / AA: MobileNetV2 18609577 / 11099067 / 10338912,
+ResNet-18 63519379 / 34998927 / 32958925, ResNet-50 135889227 / 79419045 / 72638988;
+CM/CMV 1.68 / 1.81 / 1.71, CMV/AA 1.074 / 1.062 / 1.093.
+Row-buffer hit rate, summed over models and K (hits / (hits+misses+conflicts)):
+CM 24.5% / 50.4% / 44.4% (4/16/64 cores), CMV 74.5% / 74.9% / 74.4%, AA 74.6% / 75.0% / 73.8%; rated 64 cores CM 47.0%, CMV 74.5%, AA 73.1%.
+So the row-locality gain belongs to the work assignment; CMV and AA have the same hit rate, and at
+64 cores CMV even has fewer conflicts (ResNet-50 K=32: AA 13.34M, CMV 12.79M) yet is 15% slower.
+Eq. 2's 64-core advantage is not row-buffer locality; likely bank-level parallelism or queueing (not yet measured).

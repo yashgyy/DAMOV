@@ -871,3 +871,6 @@ Plan and schedule: HPDC_PLAN.md. Deadlines: abstract Jan 11, paper Jan 18, 2027.
 - **NUMA rerun (22 Dec 2026):** `results/maskbench_epyc_numa.txt`, PASSED. Masks unchanged (AES 16.1 ms at 24,
   14.5 ms at 48 threads). Add pass still 19-22 GB/s at any thread count: not first touch. Suspect the
   container's memory is limited to one node (Mems_allowed) or memory sits on few nodes; diagnostics next.
+- **Memory check (22 Dec 2026):** container may use all 16 nodes (Mems_allowed 0-15); each node has 8 GB
+  (16 x 8 GB, likely one DIMM per channel, about 410 GB/s peak). So neither limit explains 19-22 GB/s;
+  next: read /proc/<pid>/numa_maps during a run to see where the pages really are.

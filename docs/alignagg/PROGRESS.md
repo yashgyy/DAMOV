@@ -841,3 +841,7 @@ Plan and schedule: HPDC_PLAN.md. Deadlines: abstract Jan 11, paper Jan 18, 2027.
   DRAM (bit-plane layout makes rotations free; ARX PRGs; K = 32 self masks 1.5-3.6 ms in DRAM vs
   about 58 ms on 16 cores), lane-major PRG ordering, and checksum as an extra masked coordinate.
   New lead story: the SecAgg server is bound by mask regeneration. hpdc/NOVELTY.md section 6.
+- **FL-equation changes, overall effect (22 Dec 2026):** NOVELTY.md section 7. Narrow modulus helps
+  everything (2.4x fewer bytes; network 30 -> 12 ms) but mostly not DRAM-specific: a fair 16-bit host
+  gets 2x, leaving 1.23x for PuD. alpha_k pre-scaling breaks with dropouts: replaced by n_k scaling
+  plus a summed-n coordinate, normalised at the end.

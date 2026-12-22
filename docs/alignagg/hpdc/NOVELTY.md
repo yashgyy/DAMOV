@@ -216,3 +216,27 @@ integer pre-scaled FedAvg, narrow modulus), C4 (exactness check as a masked coor
    synthetic or MNIST-sized set) with b-bit quantised, integer FedAvg vs float FedAvg.
 5. **Compare against LightSecAgg**, which lowers server cost by reconstructing one aggregate mask;
    our in-DRAM PRG helps SecAgg and SecAgg+ (used in practice); show where each wins.
+
+## 7. Do the FL-equation changes help overall, or only the in-DRAM path? (22 Dec 2026)
+
+| Change | Helps in-DRAM | Helps the whole system | Cost / risk | Verdict |
+|---|---|---|---|---|
+| Integer updates, server only adds | yes (no multiply in DRAM) | neutral: every SecAgg deployment already quantises to integers | quantisation error (same as any SecAgg) | keep, but fix the weights (below) |
+| Pre-scaling by alpha_k = n_k / sum n | yes | **breaks with dropouts**: sum n is not known before the round ends | wrong average if a client drops | replace: clients send n_k x u_k plus n_k as one more coordinate; server divides by the summed n once at the end (O(d)); costs log2(n_max) extra bits of R |
+| Narrow modulus R = b + log2 K_max + guard | yes, cost linear in R | **yes, most of the gain is here, and not DRAM-specific**: 2.4x fewer bytes on the network (30 -> 12 ms at 400 Gb/s, ResNet-18, K = 32), in memory, and of PRG output | b-bit quantisation accuracy (QSGD/FedPAQ say 8 bits is usually close to float; we must measure); overflow if more than K_max clients | keep; the fair host baseline must get the same quantisation |
+| Lane-major PRG ordering | yes (needed for C5) | neutral: a renaming, no cost or security change | clients must know the lane width (fixed per deployment) | keep |
+| Checksum as an extra masked coordinate | yes (replaces ECC for the PuD region) | yes: also catches host-side memory or compute errors; reveals only c(sum), a function of the sum the server learns anyway | one extra coordinate, one pass per client, one pass by the server | keep |
+
+**Fairness consequence.** If the host gets the same quantisation, it works at 16-bit granularity
+(it cannot do 13-bit arithmetic efficiently), so it gains 2x from the narrow modulus too. The
+in-DRAM-only advantage of the narrow modulus is then the bit granularity: 16 / 13 = 1.23x, not 2.4x.
+The paper must report both: total gain of the co-design, and the part that needs PuD.
+
+**PRG output width.** ChaCha gives 32-bit words; with R = 13 each word can mask two parameters
+(26 bits used), halving the PRG work for host and DRAM alike. Same fairness rule applies.
+
+**Overall answer.** The changes help the whole system mainly by shrinking the data (network,
+memory, PRG), which any server benefits from; the parts specific to in-DRAM aggregation are lane-major
+ordering, the bit-granular modulus and the in-DRAM checksum. They cost accuracy only through
+quantisation, which SecAgg already requires; that must be measured (Step 21), and one change (alpha_k
+pre-scaling) must be replaced by end-of-round normalisation to survive dropouts.

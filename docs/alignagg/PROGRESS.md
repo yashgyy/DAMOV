@@ -884,3 +884,8 @@ Plan and schedule: HPDC_PLAN.md. Deadlines: abstract Jan 11, paper Jan 18, 2027.
   tRAS 32, tFAW 13.31 ns (1 KB page); AAP 52 ns, 32-bit add 12.9 us; RowClone FPM 90 ns, PSM 551 ns per 4 KB.
   Finding: tFAW lets only about 9 of 32 banks per rank add at once (about 430 of 1,536 per socket),
   so the power limit binds for ResNet-50 and mask regeneration. Open: tRFC, page size, SIMDRAM 8n+1/8n+2, LISA ns.
+- **Steps 19b/19c (22 Dec 2026):** `workloads/pud/pud_model.c`, 28 checks PASSED; output
+  `results/pud_model_19c.txt`. Without spreading the mask work, ResNet-18 K = 32 takes 8.2 ms (my 1.5 ms estimate
+  was wrong). New: masks can be generated in any bank, so spreading over P = 4 banks gives 3.39 ms (tFAW-bound),
+  5-6x the host; ResNet-50 7.7 ms (4x). Energy 130 mJ vs roughly 4 J of host core energy (to measure).
+  Aligned vs PSM copies: 3.8x time, 85x energy. NOVELTY.md section 14.

@@ -446,3 +446,42 @@ Lead = freed cores and energy:
 - "Freeing the Federated Learning Server: Secure Aggregation Inside DRAM"
 Rules: no ALIGNAGG (double-blind); keep "secure aggregation", "federated learning" and "DRAM" for
 search; decide after the Step 19 model gives the energy and power-limit numbers.
+
+## 14. First model results (Steps 19b/19c, 22 Dec 2026)
+
+Model: `workloads/pud/pud_model.c` (28 unit checks PASSED). Output: `results/pud_model_19c.txt`.
+DDR5-4800, 1,536 banks, x4 DIMMs (65,536 lanes), K = 32, R = 32 unless stated.
+
+**Finding 1: my earlier 1.5 ms estimate was wrong.** It spread the mask work of a group over all
+banks. But a group's accumulator sits in one subarray, so with no spreading every client's mask work
+for that group runs in one bank, one after another: ResNet-18 uses 179 of 1,536 banks, masks are 95%
+of each bank's work, and the round takes 8.2 ms (ChaCha8; 18.4 ms with ChaCha20).
+
+**Finding 2 (new design element, part of C5): mask work is location-free.** Updates must be added
+where they arrive, but masks can be generated in any bank. Spreading a group's mask work over P banks
+and copying the P - 1 partial sums home (RowClone-PSM) brings ResNet-18 to 3.39 ms with P = 4, where
+the tFAW power limit binds (socket floor about 3.36 ms). Auto P = the smallest P within 5% of the
+fastest; more banks only add copy energy.
+
+| Round (K = 32, ChaCha8, auto P) | in DRAM | limit | host (measured masks + DRAM-peak adds) |
+|---|---|---|---|
+| MobileNetV2 | 1.72 ms (P = 9) | banks | - |
+| ResNet-18 | 3.39 ms (P = 4) | tFAW | 17.3 + 3.7 = 21 ms (24 cores, AES); 14.5 + 3.7 = 18 ms (48 cores) |
+| ResNet-50 | 7.66 ms (P = 2) | tFAW | 23.0 + 8.1 = 31 ms (48 cores, AES) |
+| ResNet-18, R = 16 | 1.70 ms | tFAW | host with 16-bit: about half the host numbers above |
+| ResNet-18, 1 dropout | 6.39 ms | tFAW | (pair masks of the dropped client: twice the PRG work) |
+
+So: about 5-6x faster than the host for ResNet-18 and 4x for ResNet-50, power-limited, and well under
+the network time (30 / 65 ms at 400 Gb/s): the DRAM keeps up with line rate using no CPU cores.
+
+**Energy (DRAM ops only):** ResNet-18 full round 130 mJ (P = 4), 91 mJ without spreading. Host mask
+work alone is 0.39-0.41 core-seconds; at roughly 10 W per core (TDP-based, **to measure**) that is
+about 4 J, so in-DRAM is plausibly 30x lower. Lead option 2 (energy and freed cores) looks stronger
+than speed.
+
+**C1 experiment (aligned vs copies), ResNet-18, adds only:** aligned 0.44 ms / 4.9 mJ; misplaced
+with PSM copies 1.66 ms / 417 mJ (3.8x time, 85x energy); with LISA copies 0.57 ms / 6.1 mJ (only
+possible if the update landed in the right bank, which random placement does not give).
+
+**Limits of these numbers:** analytic bounds, not a cycle simulation; tFAW counts commands
+(w_tra = 1); x8 DIMMs double the groups (357), same time without spreading; refresh as a 7.6% tax.

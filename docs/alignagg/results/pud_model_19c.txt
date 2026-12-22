@@ -1,0 +1,24 @@
+DDR5-4800, 12 ch x 2 sub-ch x 2 ranks x 32 banks, 65,536 lanes (x4 DIMMs)
+-- adds only (no masks), aligned arrival, K = 32 --
+MobileNetV2  K= 32 D=0 R=32 prg=0  aligned P= 1 groups=  54 compute=  0.439 ms        network=  8.97 ms hostpass=0.030 ms energy=   1.47 mJ
+ResNet-18    K= 32 D=0 R=32 prg=0  aligned P= 1 groups= 179 compute=  0.439 ms        network= 29.93 ms hostpass=0.101 ms energy=   4.89 mJ
+ResNet-50    K= 32 D=0 R=32 prg=0  aligned P= 1 groups= 390 compute=  0.439 ms        network= 65.43 ms hostpass=0.222 ms energy=  10.65 mJ
+-- full SecAgg round: adds + self masks (ChaCha8), aligned, K = 32 --
+MobileNetV2  K= 32 D=0 R=32 prg=8  aligned P= 1 groups=  54 compute=  8.221 ms        network=  8.97 ms hostpass=0.030 ms energy=  27.54 mJ
+ResNet-18    K= 32 D=0 R=32 prg=8  aligned P= 1 groups= 179 compute=  8.221 ms        network= 29.93 ms hostpass=0.101 ms energy=  91.28 mJ
+ResNet-50    K= 32 D=0 R=32 prg=8  aligned P= 1 groups= 390 compute=  8.221 ms        network= 65.43 ms hostpass=0.222 ms energy= 198.88 mJ
+-- ResNet-18, K = 32: PRG, modulus, dropouts, placement --
+ResNet-18    K= 32 D=0 R=32 prg=20 aligned P= 1 groups= 179 compute= 18.367 ms        network= 29.93 ms hostpass=0.101 ms energy= 203.92 mJ
+ResNet-18    K= 32 D=0 R=16 prg=8  aligned P= 1 groups= 179 compute=  4.114 ms        network= 14.96 ms hostpass=0.051 ms energy=  45.68 mJ
+ResNet-18    K= 32 D=0 R=13 prg=8  aligned P= 1 groups= 179 compute=  4.026 ms        network= 12.16 ms hostpass=0.041 ms energy=  44.70 mJ
+ResNet-18    K= 32 D=1 R=32 prg=8  aligned P= 1 groups= 179 compute= 15.502 ms        network= 28.99 ms hostpass=0.101 ms energy= 172.11 mJ
+ResNet-18    K= 32 D=0 R=32 prg=0  psm     P= 1 groups= 179 compute=  1.660 ms        network= 29.93 ms hostpass=0.101 ms energy= 417.30 mJ
+ResNet-18    K= 32 D=0 R=32 prg=0  lisa    P= 1 groups= 179 compute=  0.574 ms        network= 29.93 ms hostpass=0.101 ms energy=   6.13 mJ
+-- mask work spread over idle banks (auto P), K = 32, ChaCha8 --
+MobileNetV2  K= 32 D=0 R=32 prg=8  aligned P= 9 groups=  54 compute=  1.721 ms        network=  8.97 ms hostpass=0.030 ms energy=  59.02 mJ
+ResNet-18    K= 32 D=0 R=32 prg=8  aligned P= 4 groups= 179 compute=  3.393 ms (tFAW) network= 29.93 ms hostpass=0.101 ms energy= 130.41 mJ
+ResNet-50    K= 32 D=0 R=32 prg=8  aligned P= 2 groups= 390 compute=  7.662 ms (tFAW) network= 65.43 ms hostpass=0.222 ms energy= 227.30 mJ
+ResNet-18    K= 32 D=0 R=16 prg=8  aligned P= 4 groups= 179 compute=  1.698 ms (tFAW) network= 14.96 ms hostpass=0.051 ms energy=  65.25 mJ
+ResNet-18    K= 32 D=1 R=32 prg=8  aligned P= 4 groups= 179 compute=  6.385 ms (tFAW) network= 28.99 ms hostpass=0.101 ms energy= 211.25 mJ
+-- x8 DIMMs (32,768 lanes), ResNet-18, K = 32, ChaCha8 --
+ResNet-18    K= 32 D=0 R=32 prg=8  aligned P= 1 groups= 357 compute=  8.221 ms        network= 29.93 ms hostpass=0.101 ms energy=  91.02 mJ

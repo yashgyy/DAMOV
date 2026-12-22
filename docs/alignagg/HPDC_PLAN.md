@@ -36,5 +36,8 @@ ResNet-18, K = 32, if enough banks work in parallel.
 
 ## Open questions
 - Literature re-check on Google Scholar / DBLP (in-DRAM FL or secure aggregation).
-- HPDC 2027 call: dates and page limit not read yet (site blocked from this container).
+- HPDC 2027 call (read via search, hpdc.sci.utah.edu/2027, 22 Dec 2026): Atlanta, part of FCRC 2027, June 7-10.
+  Abstract registration Jan 11, 2027; paper submission Jan 18, 2027 (firm); notification Mar 30.
+  At most 11 pages excluding references, ACM sigconf template, double-blind (cite the CAL letter in
+  the third person), optional 2-page AD/AE appendix. About 4 weeks from today.
 - Accuracy: fixed-point pre-scaling and quantization error of FedAvg (needs a small training check).

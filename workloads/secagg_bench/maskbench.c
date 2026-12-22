@@ -21,6 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #define CHUNK_WORDS 16384 /* 64 kB keystream chunk, stays in L2 */
 #define NUPD 128          /* one update buffer per client (K <= 128), so the add pass streams from DRAM */
@@ -62,14 +63,27 @@ typedef struct {
     double raw_bytes;
 } arg_t;
 
-enum { MODE_UNMASK, MODE_RAW, MODE_ADD32, MODE_ADD16 };
+enum { MODE_UNMASK, MODE_RAW, MODE_ADD32, MODE_ADD16, MODE_INIT };
 
 static void *worker(void *p) {
     arg_t *a = p;
+    cpu_set_t cs; /* pin thread i to CPU i, so its first-touched memory stays on its NUMA node */
+    CPU_ZERO(&cs);
+    CPU_SET(a->id % (int)sysconf(_SC_NPROCESSORS_ONLN), &cs);
+    pthread_setaffinity_np(pthread_self(), sizeof cs, &cs);
     size_t per = (D + T - 1) / T;
     per = (per + CHUNK_WORDS - 1) / CHUNK_WORDS * CHUNK_WORDS; /* chunk-aligned ranges */
     size_t lo = (size_t)a->id * per, hi = lo + per < D ? lo + per : D;
     if (lo >= D) return NULL;
+    if (a->mode == MODE_INIT) { /* parallel first touch: each thread's range lands on its node */
+        for (size_t j = lo; j < hi; j++) { a->acc[j] = 0; a->acc16[j] = 0; }
+        for (int k = 0; k < K; k++)
+            for (size_t j = lo; j < hi; j++) {
+                a->upd32[k][j] = (uint32_t)(j * 2654435761u + k);
+                a->upd16[k][j] = (uint16_t)a->upd32[k][j];
+            }
+        return NULL;
+    }
     if (a->mode == MODE_ADD32) { /* chunk-outer: accumulator read and written once */
         for (size_t j0 = lo; j0 < hi; j0 += CHUNK_WORDS) {
             size_t j1 = j0 + CHUNK_WORDS < hi ? j0 + CHUNK_WORDS : hi;
@@ -149,8 +163,8 @@ int main(int argc, char **argv) {
     for (int i = 0; i < K; i++) {
         u32[i] = aligned_alloc(64, (D * 4 + 63) / 64 * 64);
         u16[i] = aligned_alloc(64, (D * 2 + 63) / 64 * 64);
-        for (size_t j = 0; j < D; j++) { u32[i][j] = (uint32_t)(j * 2654435761u + i); u16[i][j] = (uint16_t)u32[i][j]; }
     }
+    run(0, MODE_INIT, acc, u32, acc16, u16, threads); /* NUMA-aware first touch */
     double mask_bytes = (double)K * D * 4;
     printf("d = %zu, K = %d, threads = %d, clock %.2f GHz, mask output %.3f GB\n", D, K, threads, ghz, mask_bytes / 1e9);
 

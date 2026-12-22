@@ -865,3 +865,6 @@ Plan and schedule: HPDC_PLAN.md. Deadlines: abstract Jan 11, paper Jan 18, 2027.
   Add pass invalid (16-19 GB/s; NUMA first-touch suspected); NUMA-aware rerun next.
   In-DRAM advantage 5-11x vs 24 cores, 4-9x vs 48 cores; about 14 cores busy on masks at 400 Gb/s.
   NOVELTY.md section 12.
+- **NUMA fix (22 Dec 2026):** the user's server has 16 NUMA nodes (2 sockets x 8, 3 cores each), so main-thread
+  first touch put every buffer on node 0 (about one memory channel: matches 16-19 GB/s). maskbench now pins
+  thread i to CPU i and first-touches each thread's range in parallel (MODE_INIT). Rerun pending.

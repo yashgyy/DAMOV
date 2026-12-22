@@ -435,3 +435,14 @@ debugging the host add pass; it is not the critical number. For the host baselin
 masks plus the DRAM peak bound for the adds (3.7 ms), which favours the host; report the 55.6 GB/s
 measurement as what this server achieved. Decision numbers of section 12 stand: in-DRAM advantage
 about 5-11x vs 24 cores, 4-9x vs 48 cores, before the in-DRAM power limit is modelled.
+
+## 13. Title options by lead (22 Dec 2026, not decided)
+The working title names the mechanism and fits either lead:
+- "PLANESUM: Placement-Free In-DRAM Secure Aggregation for Federated Learning" (current)
+Lead = speed:
+- "PLANESUM: Fast Secure Aggregation for Federated Learning Inside DRAM"
+Lead = freed cores and energy:
+- "PLANESUM: Offloading Secure Aggregation into DRAM to Keep FL Servers at Line Rate"
+- "Freeing the Federated Learning Server: Secure Aggregation Inside DRAM"
+Rules: no ALIGNAGG (double-blind); keep "secure aggregation", "federated learning" and "DRAM" for
+search; decide after the Step 19 model gives the energy and power-limit numbers.

@@ -352,3 +352,42 @@ ChaCha20 throughput per core for 1.5 GB of mask output, and the 16-bit integer a
 the in-DRAM round (masks + adds) is at least about 5x faster, or uses clearly less energy, than a
 host using the faster PRG with the same quantisation. Otherwise lead with energy and freed cores, or
 move the PuD-heavy version to an architecture venue.
+
+## 11. Go/no-go result: host mask cost measured (22 Dec 2026)
+
+Program: `workloads/secagg_bench/maskbench.c` (C, OpenSSL EVP: AES-NI and AVX-512 code paths;
+chunk-outer loop so the accumulator stays in cache; one update buffer per client so the add pass
+streams from DRAM; self-check that the thread split gives the same result). Raw output:
+`results/maskbench_local.txt`. Machine: this cloud container, Xeon @ 2.8 GHz, 4 vCPUs (likely 2
+cores with hyper-threading), 22 GB/s memory: compute numbers are usable, memory numbers are not
+(a server socket has about 20x the bandwidth). Run-to-run variation 20-40%.
+
+**Measured, per core, ResNet-18, K = 32 (1.5 GB of mask output):**
+| PRG | raw keystream | unmask (expand + subtract), 1 thread |
+|---|---|---|
+| AES-128-CTR (AES-NI) | 0.59-0.72 cycles/byte | 0.36-0.41 core-s |
+| ChaCha20 (AVX-512) | 0.74-1.14 cycles/byte | 0.47-0.98 core-s |
+My earlier assumption (1.5 cycles/byte, 58 ms on 16 cores) was about 2x too pessimistic.
+
+**Projected server round** (2.4 GHz cores, scaling the 1-thread AES number, adds at the DDR5 peak):
+| | masks | adds | round |
+|---|---|---|---|
+| Host, 16 cores, AES | 26-30 ms | 3.3 ms | about 30-33 ms |
+| Host, 64 cores, AES | 6.6-7.5 ms | 3.3 ms | about 10-11 ms |
+| In DRAM (estimate, ChaCha8, no power limit) | 1.5 ms | 0.4 ms | about 1.9 ms (perhaps 3-4 ms with tFAW) |
+
+**Reading.**
+- Masks are 8-9x the addition on a 16-core host and 2x on a 64-core host: the premise holds
+  (mask regeneration, not addition, dominates the SecAgg server), but less strongly than assumed.
+- In DRAM vs host: about 8-17x vs 16 cores, about 3-6x vs 64 cores, before the power limit is
+  modelled. The 5x threshold passes against a 16-core host and is borderline against 64 cores.
+- On a 16-core host, mask work alone (26-30 ms) is about the network time per round (30 ms at
+  400 Gb/s, 12 ms with a 13-bit modulus): the host keeps up only by keeping all 16 cores busy.
+- Fairness note: in DRAM must use an ARX PRG (ChaCha8), since AES S-boxes do not map to PuD. If the
+  protocol fixes ChaCha8, the host also uses ChaCha8 (about 2.5x cheaper than ChaCha20, so close to
+  the AES numbers above). Measure ChaCha8 on the host in Step 22 (OpenSSL has no ChaCha8; needs our
+  own vectorised C).
+
+**Decision left to the user:** proceed with speed vs a 16-core host plus freed cores and energy as
+the lead, or treat the in-DRAM gain as energy and freed cores only. Re-run on a real server
+(`make run` in `workloads/secagg_bench`) before using these numbers in the paper.

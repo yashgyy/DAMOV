@@ -855,3 +855,8 @@ Plan and schedule: HPDC_PLAN.md. Deadlines: abstract Jan 11, paper Jan 18, 2027.
 - **Novelty assessment of the plan (22 Dec 2026):** NOVELTY.md section 10. Good as a whole, moderate
   per part; main threats are an unmeasured host PRG speed (AES-NI may cut the host mask time about
   3x), hypothetical hardware, and HPDC fit. Proposed a 1-day go/no-go measurement before Step 19.
+- **Go/no-go measurement (22 Dec 2026):** `workloads/secagg_bench/maskbench.c`, output
+  `results/maskbench_local.txt`, self-check PASSED. AES-128-CTR 0.59-0.72 cycles/byte, ChaCha20
+  0.74-1.14; unmasking ResNet-18 K = 32 costs 0.36-0.41 core-s (AES). Projected: host masks 26-30 ms
+  on 16 cores (8-9x the adds), 7 ms on 64 cores; in DRAM about 1.9 ms estimated. 5x threshold passes
+  vs 16 cores, borderline vs 64. Decision pending. NOVELTY.md section 11.

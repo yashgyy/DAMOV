@@ -1,0 +1,17 @@
+# maskbench, cloud container:  Intel(R) Xeon(R) Processor @ 2.80GHz, 4 vCPUs, OpenSSL 3.0.13, 22 Dec 2026
+d = 11689512, K = 32, threads = 4, clock 2.80 GHz, mask output 1.496 GB
+AES-128-CTR  raw keystream, 1 thread: 3.87 GB/s, 0.72 cycles/byte
+AES-128-CTR  unmask (expand + subtract), 4 threads: 169.7 ms, 0.68 core-s
+ChaCha20     raw keystream, 1 thread: 3.77 GB/s, 0.74 cycles/byte
+ChaCha20     unmask (expand + subtract), 4 threads: 192.9 ms, 0.77 core-s
+add pass, 32-bit, 4 threads: 69.6 ms (21.5 GB/s of updates)
+add pass, 16-bit, 4 threads: 34.1 ms (21.9 GB/s of updates)
+MASKBENCH PASSED (thread-split checksums match)
+d = 11689512, K = 32, threads = 1, clock 2.80 GHz, mask output 1.496 GB
+AES-128-CTR  raw keystream, 1 thread: 4.60 GB/s, 0.61 cycles/byte
+AES-128-CTR  unmask (expand + subtract), 1 threads: 360.9 ms, 0.36 core-s
+ChaCha20     raw keystream, 1 thread: 2.77 GB/s, 1.01 cycles/byte
+ChaCha20     unmask (expand + subtract), 1 threads: 471.0 ms, 0.47 core-s
+add pass, 32-bit, 1 threads: 156.4 ms (9.6 GB/s of updates)
+add pass, 16-bit, 1 threads: 76.3 ms (9.8 GB/s of updates)
+MASKBENCH PASSED (thread-split checksums match)

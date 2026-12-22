@@ -328,3 +328,27 @@ per-vault transposers (mention, do not build).
 | "Each part has a parent" | the claim is the arrival path for rewritten data and the full SecAgg pipeline in DRAM; no prior FL server work in PuD found |
 | Model-only results | Ramulator commands, measured host PRG speed, sensitivity sweeps |
 | 4 weeks left | Ramulator change is the critical path; analytic fallback keeps the deadline |
+
+## 10. Is the section 9 plan good novelty? Honest assessment (22 Dec 2026)
+
+**Novelty: good as a whole, moderate per part.** No prior work found on FL secure aggregation in
+processing-using-DRAM, nor on an ARX PRG (ChaCha/Speck) in PuD. The "SecAgg servers are bound by
+mask regeneration" premise is supported by LightSecAgg and Turbo-Aggregate. Each part alone has a
+parent (Ambit placement, bitslicing, fixed-point SecAgg, ABFT), so the paper must sell the pipeline.
+
+**The bigger threats are not novelty:**
+1. **The premise depends on the host's PRG speed, which is not measured.** Deployed SecAgg often uses
+   AES-CTR with AES-NI, around 0.5 cycles/byte **[verify]** instead of the 1.5 assumed for ChaCha:
+   that cuts the host mask time from about 58 ms to about 20 ms on 16 cores, still 6x the addition
+   but below the network time. The story survives, weaker. Measure before building anything.
+2. **Hypothetical hardware, model-only results.** Ambit is not a product; reviewers discount that.
+   Ramulator-level commands and measured host numbers are the mitigation.
+3. **Venue fit.** HPDC is a systems venue; a PuD-heavy paper reads like an architecture paper (MICRO,
+   HPCA, ISCA). Frame it as an FL-server system problem: keeping up with the NIC, freeing cores and
+   memory bandwidth, several concurrent FL tasks.
+
+**Go/no-go check (1 day, before Step 19):** measure on this machine, in C, AES-128-CTR (AES-NI) and
+ChaCha20 throughput per core for 1.5 GB of mask output, and the 16-bit integer add pass. Proceed if
+the in-DRAM round (masks + adds) is at least about 5x faster, or uses clearly less energy, than a
+host using the faster PRG with the same quantisation. Otherwise lead with energy and freed cores, or
+move the PuD-heavy version to an architecture venue.

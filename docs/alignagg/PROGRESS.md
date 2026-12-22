@@ -852,3 +852,6 @@ Plan and schedule: HPDC_PLAN.md. Deadlines: abstract Jan 11, paper Jan 18, 2027.
   aggregation. Three contributions: arrival-aligned bit-plane mapping; in-DRAM SecAgg pipeline (adds +
   ARX mask regeneration + RowClone); protocol co-design for exactness (n_k scaling, narrow modulus,
   checksum coordinate + RowClone checkpoints). Main target DDR5, HMC secondary.
+- **Novelty assessment of the plan (22 Dec 2026):** NOVELTY.md section 10. Good as a whole, moderate
+  per part; main threats are an unmeasured host PRG speed (AES-NI may cut the host mask time about
+  3x), hypothetical hardware, and HPDC fit. Proposed a 1-day go/no-go measurement before Step 19.

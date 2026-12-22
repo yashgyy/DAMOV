@@ -825,3 +825,8 @@ Plan and schedule: HPDC_PLAN.md. Deadlines: abstract Jan 11, paper Jan 18, 2027.
   vs the 3.3 ms host streaming bound. Activation rate needed is about one ACT per 3.3 ns per rank,
   above a tFAW limit of roughly one per 4-5 ns, so the power limit matters (to model). Waiting for
   your answers to the open decisions (DESIGN.md section 8).
+- **Ambit read (22 Dec 2026):** confirms row width (65,536 bits), 1,024-row subarrays with 1,006 data
+  rows, AAP 49 ns (DDR3-1600, split decoder), energy per op (Table 3). Finds: subarray-aligned
+  placement and vertical layout are already in Ambit, so the novelty is the per-round arrival path
+  (NIC writes, unknown K, dropouts, exact mod 2^32); ECC and DDIO coherence are new problems for the
+  design. Details: hpdc/DESIGN.md section 9.

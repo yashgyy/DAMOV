@@ -73,3 +73,51 @@ not from new training runs.
 3. Scope: include the optional majority vote (D7), or leave it out for length?
 4. NDP baseline: cite the CAL numbers only, or also run an integer (masked) kernel on the NDP
    cores in DAMOV (3-9 extra runs)?
+
+## 9. What Ambit (Seshadri et al., MICRO 2017, doi 10.1145/3123939.3124544) gives us (read 22 Dec 2026)
+The PDF was uploaded by the user; not committed (copyright). Page numbers are the proceedings pages.
+
+**Parameters now sourced (replace the [verify] marks above):**
+| Parameter | Ambit value | Where | Use in our model |
+|---|---|---|---|
+| Row width | 8 KB across a rank = 65,536 bits | Sec. 2, p. 276 | lane group size (D1) confirmed |
+| Rows per subarray | 512 or 1,024; with 1,024: 1,006 data rows (D-group), 8 designated rows T0-T3, DCC0, DCC1 (B-group), 2 control rows C0/C1 | Sec. 5.1, Fig. 7, p. 279 | accumulator 32 + slots S x 32 + scratch fits; K x 32 = 1,024 does not (D2, D4) |
+| AAP latency | 2 tRAS + tRP = 80 ns naive; 49 ns with the split row decoder (DDR3-1600 8-8-8) | Sec. 5.3, p. 280 | our 50 ns is Ambit's DDR3 value; DDR5 must be derived the same way: tRAS + 4 ns + tRP |
+| Primitives | TRA = bitwise majority (AB + BC + CA); AND/OR via C0/C1; NOT via dual-contact cells; AAP and AP | Sec. 3-5 | the adder is built from these (Step 19) |
+| Op sequences | and/or: 4 AAP; nand/nor: 5 AAP; xor/xnor: 5 AAP + 2 AP | Fig. 8, p. 280 | cost model inputs |
+| Energy | +22% activation energy per extra wordline raised; and/or 3.2, nand 4.0, xor 5.5 nJ/KB vs 137.9 nJ/KB over the DDR3 interface (25-60x less) | Sec. 7, Table 3, p. 282-283 (Rambus model, DDR3-1333) | energy per AAP for our model |
+| Bank parallelism | throughput scales with banks; evaluated with 8 banks (DDR3 module) and 256 banks (Ambit-3D on HMC 2.0) | Sec. 7, p. 282 | Ambit-3D is the in-DRAM point on the same HMC our CAL letter uses |
+| Reliability | TRA: 0% failures at +-5% process variation, 0.29% at +-10%, 6.01% at +-15% | Table 2, p. 282 | limitations; motivates exactness checks |
+
+**Adder cost.** Ambit does not give an adder. Its majority operation is the carry of a full adder
+(carry = MAJ(a, b, c)), and SIMDRAM's 8n + 2 AAP/AP count for an n-bit add comes from building
+the sum with MAJ and NOT as well. Built only from Ambit's Fig. 8 AND/OR/XOR sequences, a full adder
+costs roughly twice as much. Step 19 derives the per-bit command sequence from Ambit's B-group
+addresses (Table 1) and checks it against SIMDRAM's count.
+
+**What Ambit already does (novelty boundary, must be stated in the paper):**
+- Sec. 5.4.2: a driver interleaves a large bit vector across subarrays "such that the corresponding
+  portions of each bitvector are in the same subarray". This is subarray-aligned placement in
+  general (our D2 at subarray granularity). Our contribution cannot be that idea; it is applying it to
+  operands that are rewritten by the NIC every round, arrive one client at a time, in unknown number
+  (K), with dropouts, and must be summed exactly mod 2^32 (D2 + D4 + D5).
+- Sec. 8.2: BitWeaving-V, a vertical (bit-sliced) column layout, accelerated by Ambit. Bit-serial
+  vertical layout in Ambit-style DRAM has precedent; cite it.
+
+**New problems the spec missed:**
+1. **ECC.** Sec. 5.4.5: Ambit does not work with SECDED ECC or with data scrambling, because the
+   DRAM modifies data in place; only triple modular redundancy is homomorphic. Server DRAM uses ECC
+   (DDR5 also has on-die ECC). This is the main deployment objection; the paper needs a position:
+   the PuD region is a separate non-ECC (or TMR) region holding masked, integrity-checked data; a
+   bit flip corrupts one round's sum, which SecAgg cannot detect, so integrity needs a check
+   (for example clients send a checksum of their masked update; the sum of checksums must match).
+2. **Coherence with the NIC path.** Sec. 5.4.4: source rows must be flushed from on-chip caches
+   and destination rows invalidated before an operation. NIC writes on Intel servers go into the
+   LLC (DDIO), so an arriving update must be written back to DRAM before the add. This cost must be
+   in the arrival model (Step 20); disabling DDIO for the PuD region is the alternative.
+3. **Power limit.** Ambit's throughput assumes banks run in parallel; the pages read do not model
+   tFAW or a power cap. Our model must (D6), with the +22% per extra wordline energy.
+
+**Decision this suggests (for the user):** two substrates instead of one: (a) Ambit-style PuD in
+DDR DIMMs of the server; (b) Ambit-3D in HMC, which lets us compare directly with the CAL letter's
+logic-layer NDP on the same memory (32 vaults, 256 banks) using our existing DAMOV numbers.

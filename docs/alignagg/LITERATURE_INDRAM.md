@@ -21,6 +21,9 @@ In-DRAM computing (the substrate we would reuse; must cite):
 - MIMDRAM (arXiv 2402.19080), PipeDRAM (arXiv 2609.30998, transposition-free PUD), MVDRAM
   (arXiv 2503.23817, GeMV in unmodified DRAM), PUDTune (arXiv 2505.05266).
 - DRISA, ComputeDRAM, ELP2IM (in bibliographies; not read).
+- Ambit (MICRO 2017) read in full from the user's copy (22 Dec 2026): subarray-aligned placement of
+  large bit vectors (Sec. 5.4.2) and vertical layout (BitWeaving-V, Sec. 8.2) are already there; see
+  hpdc/DESIGN.md section 9.
 Near-memory / PIM for training (not FL server aggregation):
 - GradPIM (HPCA 2021, arXiv 2102.07511): weight-update logic at DDR4 bank-group I/O.
 - PIM-Opt (PACT 2024, arXiv 2404.07164): distributed optimization on UPMEM; not FL.

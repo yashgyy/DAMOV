@@ -53,3 +53,8 @@ ResNet-18, K = 32, if enough banks work in parallel.
 | 23 | Abstract and title; register on the HPDC site | Jan 11 (deadline) |
 | 24 | Paper draft, ACM sigconf, 11 pages, figures | Jan 15 |
 | 25 | Proofread, double-blind check, artifact appendix decision; submit | Jan 18 (firm) |
+
+## Novelty (22 Dec 2026)
+Combination of the CAL idea with Ambit, and changes to the FL equation: see `hpdc/NOVELTY.md`
+(contributions C1-C4, first estimates, checks before claiming novelty). Working name PLANESUM
+(not ALIGNAGG, for double-blind review).

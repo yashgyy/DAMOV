@@ -830,3 +830,9 @@ Plan and schedule: HPDC_PLAN.md. Deadlines: abstract Jan 11, paper Jan 18, 2027.
   placement and vertical layout are already in Ambit, so the novelty is the per-round arrival path
   (NIC writes, unknown K, dropouts, exact mod 2^32); ECC and DDIO coherence are new problems for the
   design. Details: hpdc/DESIGN.md section 9.
+- **Novelty draft (22 Dec 2026):** `hpdc/NOVELTY.md`. C1 arrival-aligned bit-plane address mapping
+  (CAL alignment at subarray x bit granularity); C2 client bit-plane encoding or per-unit transposers;
+  C3 FL equation: integer FedAvg pre-scaled by clients, minimal modulus R = b + log2 K (R = 13: 2.4x
+  fewer row operations), dropouts as one subtraction; C4 linear checksum (ABFT) instead of ECC.
+  Estimates: DDR PuD 0.40 ms (R = 32), 0.17 ms (R = 13); HMC PuD 9.3 / 3.8 ms vs 14.6 ms for the NDP
+  cores; before power limits.

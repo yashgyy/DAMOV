@@ -860,3 +860,8 @@ Plan and schedule: HPDC_PLAN.md. Deadlines: abstract Jan 11, paper Jan 18, 2027.
   0.74-1.14; unmasking ResNet-18 K = 32 costs 0.36-0.41 core-s (AES). Projected: host masks 26-30 ms
   on 16 cores (8-9x the adds), 7 ms on 64 cores; in DRAM about 1.9 ms estimated. 5x threshold passes
   vs 16 cores, borderline vs 64. Decision pending. NOVELTY.md section 11.
+- **maskbench on the user's EPYC 7473X server (22 Dec 2026):** `results/maskbench_epyc.txt`, all PASSED.
+  AES masks for ResNet-18 K = 32: 210.7 ms on 1 core, 17.3 ms on 24, 13.1 ms on 48 (best).
+  Add pass invalid (16-19 GB/s; NUMA first-touch suspected); NUMA-aware rerun next.
+  In-DRAM advantage 5-11x vs 24 cores, 4-9x vs 48 cores; about 14 cores busy on masks at 400 Gb/s.
+  NOVELTY.md section 12.

@@ -1,0 +1,42 @@
+#  AMD EPYC 7473X 24-Core Processor, 96 threads, OpenSSL 1.1.1  11 Sep 2018
+# (user's server, container damov_neardata_fedavg, 22 Dec 2026; 2 sockets x 24 cores x 2 SMT, 125 GB)
+d = 11689512, K = 32, threads = 1, clock 2.80 GHz, mask output 1.496 GB
+AES-128-CTR  raw keystream, 1 thread: 9.68 GB/s, 0.29 cycles/byte
+AES-128-CTR  unmask (expand + subtract), 1 threads: 210.7 ms, 0.21 core-s
+ChaCha20     raw keystream, 1 thread: 3.80 GB/s, 0.74 cycles/byte
+ChaCha20     unmask (expand + subtract), 1 threads: 448.2 ms, 0.45 core-s
+add pass, 32-bit, 1 threads: 91.8 ms (16.3 GB/s of updates)
+add pass, 16-bit, 1 threads: 48.5 ms (15.4 GB/s of updates)
+MASKBENCH PASSED (thread-split checksums match)
+d = 11689512, K = 32, threads = 24, clock 2.80 GHz, mask output 1.496 GB
+AES-128-CTR  raw keystream, 1 thread: 9.54 GB/s, 0.29 cycles/byte
+AES-128-CTR  unmask (expand + subtract), 24 threads: 17.3 ms, 0.41 core-s
+ChaCha20     raw keystream, 1 thread: 3.80 GB/s, 0.74 cycles/byte
+ChaCha20     unmask (expand + subtract), 24 threads: 24.1 ms, 0.58 core-s
+add pass, 32-bit, 24 threads: 79.2 ms (18.9 GB/s of updates)
+add pass, 16-bit, 24 threads: 35.2 ms (21.3 GB/s of updates)
+MASKBENCH PASSED (thread-split checksums match)
+d = 11689512, K = 32, threads = 48, clock 2.80 GHz, mask output 1.496 GB
+AES-128-CTR  raw keystream, 1 thread: 9.68 GB/s, 0.29 cycles/byte
+AES-128-CTR  unmask (expand + subtract), 48 threads: 13.1 ms, 0.63 core-s
+ChaCha20     raw keystream, 1 thread: 3.80 GB/s, 0.74 cycles/byte
+ChaCha20     unmask (expand + subtract), 48 threads: 16.2 ms, 0.78 core-s
+add pass, 32-bit, 48 threads: 78.2 ms (19.1 GB/s of updates)
+add pass, 16-bit, 48 threads: 33.8 ms (22.1 GB/s of updates)
+MASKBENCH PASSED (thread-split checksums match)
+d = 11689512, K = 32, threads = 96, clock 2.80 GHz, mask output 1.496 GB
+AES-128-CTR  raw keystream, 1 thread: 9.61 GB/s, 0.29 cycles/byte
+AES-128-CTR  unmask (expand + subtract), 96 threads: 15.1 ms, 1.45 core-s
+ChaCha20     raw keystream, 1 thread: 3.81 GB/s, 0.73 cycles/byte
+ChaCha20     unmask (expand + subtract), 96 threads: 17.7 ms, 1.70 core-s
+add pass, 32-bit, 96 threads: 80.3 ms (18.6 GB/s of updates)
+add pass, 16-bit, 96 threads: 36.0 ms (20.8 GB/s of updates)
+MASKBENCH PASSED (thread-split checksums match)
+d = 25557032, K = 32, threads = 48, clock 2.80 GHz, mask output 3.271 GB
+AES-128-CTR  raw keystream, 1 thread: 9.58 GB/s, 0.29 cycles/byte
+AES-128-CTR  unmask (expand + subtract), 48 threads: 23.0 ms, 1.10 core-s
+ChaCha20     raw keystream, 1 thread: 3.81 GB/s, 0.74 cycles/byte
+ChaCha20     unmask (expand + subtract), 48 threads: 36.6 ms, 1.75 core-s
+add pass, 32-bit, 48 threads: 170.7 ms (19.2 GB/s of updates)
+add pass, 16-bit, 48 threads: 78.4 ms (20.9 GB/s of updates)
+MASKBENCH PASSED (thread-split checksums match)

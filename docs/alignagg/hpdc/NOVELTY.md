@@ -391,3 +391,37 @@ My earlier assumption (1.5 cycles/byte, 58 ms on 16 cores) was about 2x too pess
 **Decision left to the user:** proceed with speed vs a 16-core host plus freed cores and energy as
 the lead, or treat the in-DRAM gain as energy and freed cores only. Re-run on a real server
 (`make run` in `workloads/secagg_bench`) before using these numbers in the paper.
+
+## 12. Go/no-go on the user's server: AMD EPYC 7473X (22 Dec 2026)
+
+Raw output: `results/maskbench_epyc.txt` (2 sockets x 24 cores x 2 SMT, OpenSSL 1.1.1, all runs
+PASSED). Clock given as 2.8 GHz (base); single-core boost is up to 3.7 GHz, so cycles/byte at the
+real clock are about 30% higher than printed.
+
+**Masks (ResNet-18, K = 32, 1.5 GB):**
+| threads | AES-128-CTR | ChaCha20 |
+|---|---|---|
+| 1 | 210.7 ms (0.29 cycles/byte printed) | 448.2 ms (0.74) |
+| 24 (one socket's worth) | 17.3 ms | 24.1 ms |
+| 48 (all cores) | **13.1 ms** | 16.2 ms |
+| 96 (SMT) | 15.1 ms | 17.7 ms |
+ResNet-50, 48 threads: AES 23.0 ms, ChaCha20 36.6 ms.
+- AES is about 2x faster per core than in the cloud container (Zen 3 AES units).
+- Scaling is sublinear: 12x at 24 threads, 16x at 48; SMT does not help. A 48-core host does not
+  reach my earlier 64-core projection (7 ms).
+
+**Add pass: not valid yet.** 16-19 GB/s at any thread count, far below this server's memory
+(16 channels of DDR4-3200, about 410 GB/s peak **[verify channel count]**). Likely cause: all buffers
+are first touched by the main thread, so they sit on one NUMA node. Needs a NUMA-aware rerun (each
+thread first-touches its own range). Until then use the peak bound: 1.5 GB / 410 GB/s = 3.7 ms.
+
+**Decision numbers (in-DRAM still an estimate: about 1.9 ms, maybe 3-4 ms with the power limit):**
+| host | masks + adds | in-DRAM advantage |
+|---|---|---|
+| 24 cores, AES | 17.3 + 3.7 = 21 ms | 5-11x |
+| 48 cores, AES | 13.1 + 3.7 = 17 ms | 4-9x |
+- Masks are 3.5-4.7x the addition on this host: mask regeneration dominates, as claimed.
+- Cores needed to keep up with a 400 Gb/s NIC (30 ms of data per round): 0.41 core-s per round at
+  24 threads = about 14 cores busy all the time, on masks alone; 7 cores at perfect single-core
+  efficiency.
+- The 5x threshold passes against one socket's worth of cores, borderline against the whole server.

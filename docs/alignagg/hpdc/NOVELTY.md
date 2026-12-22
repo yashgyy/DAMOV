@@ -138,3 +138,81 @@ server or made unit-local (C2), that a narrow, non-power-of-two SecAgg modulus w
 scaling turns FedAvg into pure in-DRAM addition and cuts its cost by up to 2.4x (C3), and that a
 linear checksum restores exactness without ECC (C4). We compare against a DDR5 host and against
 logic-layer NDP aggregation on HMC.
+
+## 6. Is C1-C4 good novelty? Assessment and how to strengthen it (22 Dec 2026)
+
+**Honest verdict on C1-C4 alone: moderate, borderline for HPDC.** Each piece has a known parent:
+C1 Ambit's subarray placement (Sec. 5.4.2) plus a fixed mapping; C2 client-side bit slicing is
+software bitslicing; C3 fixed-point SecAgg with a chosen modulus is standard practice; C4 is
+algorithm-based fault tolerance (Huang and Abraham, 1984). The combination is new (no FL server work
+in PuD found), but a reviewer can list a parent for every part, and a model-only evaluation makes it
+weaker. It also attacks a step that is not the bottleneck: the host adds 1.5 GB in about 3.3 ms,
+while the same updates take about 30 ms to arrive at 400 Gb/s.
+
+**The bottleneck that is real: mask regeneration.** In SecAgg (Bonawitz et al., CCS 2017) each
+client adds a self mask PRG(b_k) and pairwise masks PRG(s_kv). The server must reconstruct and
+expand b_k for every surviving client, every round, and s_kv for every pair of a dropped client.
+LightSecAgg (arXiv 2109.14236) and Turbo-Aggregate (arXiv 2002.04156) both name this PRG step as
+the dominant server cost of SecAgg. Estimate (ResNet-18, K = 32, no dropouts): 1.5 GB of PRG output;
+at about 1.5 cycles/byte for vectorised ChaCha20 **[verify]** that is 0.94 core-seconds, 58 ms on 16
+cores: 18x the addition, and longer than the network time (30 ms). So a SecAgg server needs many
+cores fully busy just to keep up with its NIC. That is a systems problem worth an HPDC paper.
+
+### C5. Mask regeneration in DRAM (new, strongest contribution)
+Key observation: in the bit-plane layout, **rotation is free** (a 32-bit rotate only renames rows),
+**XOR is native** (Ambit: 5 AAP + 2 AP per row), and addition is bit-serial. Those are exactly the
+three operations of ARX ciphers (ChaCha, Speck). Also, every lane uses the same key (one seed per
+vector), so key words are constants: XOR with a constant bit is a copy or a NOT, and adding a constant
+is cheaper than a full add. So the server can expand the masks in DRAM, next to the accumulator, and
+subtract them there; the CPU never touches the d-length vectors.
+
+Estimated costs (row operations per output word per lane, from Ambit's xor and SIMDRAM's add):
+| PRG | ops per word | state rows | K = 32 self masks, 768 banks (no power limit) |
+|---|---|---|---|
+| ChaCha20 | 9,898 | 512 | 3.6 ms |
+| ChaCha8 | 4,114 | 512 | 1.5 ms |
+| Speck64/128 (CTR) | 7,371 | 64 | 2.7 ms |
+vs about 58 ms on 16 CPU cores. (Waves: 5,728 row-words of masks over 768 banks.)
+
+Problem found and the protocol change that fixes it (C3 extended): a ChaCha block gives 16
+consecutive words of the stream, but lane l of a row holds parameter g x 65,536 + l, so the 16 words
+of one lane's block would belong to 16 different lanes. Fix by redefining the mask-to-parameter
+order (**lane-major PRG ordering**): word i of the block computed in lane l masks parameter l of
+layer i of the same subarray. Clients use the same order, at no cost to them. Speck (2-word blocks,
+64 rows of state) fits a subarray more easily than ChaCha (16 words, 512 rows); Step 19 decides.
+Security argument: CTR-mode PRG with a public, lane-dependent counter; reordering outputs does not
+change PRG security. Speck has adoption concerns; ChaCha8 is the likely choice.
+
+Literature check (22 Dec 2026, web search): no bitsliced ChaCha/AES PRG on processing-using-DRAM
+found. Closest: AES and SHA-256 on UPMEM (near-memory, arXiv 2605.20047); CryptoSRAM (bitsliced AES
+in SRAM, arXiv 2509.22986); DARTH-PUM (AES in hybrid analog/digital PUM, ASPLOS). Must re-check on
+Scholar/DBLP.
+
+### C4 revised: checksum as an extra masked coordinate
+The C4 version above (clients send a checksum of the masked update) does not account for self masks
+removed in DRAM, and a checksum of the plain update would leak a projection of it. Better: each
+client appends one coordinate, c(x_k) = sum_j r_j x_kj mod 2^R, to its vector before masking. It is
+masked and summed like every other coordinate, so the server learns only sum_k c(x_k) = c(sum_k x_k),
+nothing per client. The server compares it with c(result), one pass over the result. This checks the
+in-DRAM addition and the in-DRAM mask expansion together.
+
+### New lead story
+"Under secure aggregation, an FL server is bound not by adding updates but by regenerating the
+masks: tens of core-milliseconds per round, more than the network time. We move both into the DRAM
+that holds the updates." Order of contributions in the paper: C5 (mask regeneration in DRAM, with
+lane-major PRG ordering), C1+C2 (updates arrive already aligned and bit-sliced), C3 (FL equation:
+integer pre-scaled FedAvg, narrow modulus), C4 (exactness check as a masked coordinate).
+
+### Other ways to strengthen the paper
+1. **Cycle-level DRAM evaluation:** add AAP/AP commands to the Ramulator in this repository (DAMOV),
+   with Ambit's timings, so tFAW, refresh and interference with host traffic are simulated, not
+   estimated. Biggest credibility gain; about a week.
+2. **Real-chip evidence:** cite measured PuD on commodity DDR4 (ComputeDRAM, MICRO 2019; functionally
+   complete Boolean logic and many-row activation in real DRAM chips, HPCA 2024 / DSN 2024
+   **[verify titles]**) for error rates in C4 and for feasibility.
+3. **Many-row majority:** majority of 5 or more rows (if real chips support it) could cut the adder
+   cost; optional, if the literature gives numbers.
+4. **Accuracy without Python:** a small C training check (logistic regression or a 2-layer MLP on a
+   synthetic or MNIST-sized set) with b-bit quantised, integer FedAvg vs float FedAvg.
+5. **Compare against LightSecAgg**, which lowers server cost by reconstructing one aggregate mask;
+   our in-DRAM PRG helps SecAgg and SecAgg+ (used in practice); show where each wins.

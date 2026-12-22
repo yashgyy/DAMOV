@@ -836,3 +836,8 @@ Plan and schedule: HPDC_PLAN.md. Deadlines: abstract Jan 11, paper Jan 18, 2027.
   fewer row operations), dropouts as one subtraction; C4 linear checksum (ABFT) instead of ECC.
   Estimates: DDR PuD 0.40 ms (R = 32), 0.17 ms (R = 13); HMC PuD 9.3 / 3.8 ms vs 14.6 ms for the NDP
   cores; before power limits.
+- **Novelty assessment (22 Dec 2026):** C1-C4 alone judged moderate (every part has a known parent;
+  addition is not the bottleneck: 3.3 ms vs 30 ms network). Added C5: SecAgg mask regeneration in
+  DRAM (bit-plane layout makes rotations free; ARX PRGs; K = 32 self masks 1.5-3.6 ms in DRAM vs
+  about 58 ms on 16 cores), lane-major PRG ordering, and checksum as an extra masked coordinate.
+  New lead story: the SecAgg server is bound by mask regeneration. hpdc/NOVELTY.md section 6.

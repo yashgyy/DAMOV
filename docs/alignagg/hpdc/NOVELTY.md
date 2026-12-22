@@ -275,3 +275,56 @@ across rows, which RowClone cannot do).
 
 **For the paper:** a short paragraph and one experiment (point 1: aligned arrival vs RowClone-PSM/LISA
 placement), plus the checkpoint mechanism as part of C4.
+
+## 9. Recommended novelty for HPDC: CAL + Ambit + RowClone (22 Dec 2026)
+
+**Thesis (one sentence).** In-DRAM computing pays off for an FL server only if every update the NIC
+writes lands where the DRAM can compute on it, at no cost per round; we get that from the address
+mapping (the CAL insight, one level down), and then run the whole expensive part of secure
+aggregation (mask regeneration, summation, verification) inside the DRAM that holds the updates.
+
+**Why the three papers fit together.** Ambit and RowClone are fast only inside one subarray
+(triple-row activation, RowClone-FPM); across subarrays or banks they fall back to LISA or
+RowClone-PSM. Both assume data placed once by software. CAL showed that address interleaving can
+place data that is rewritten every round, for free and without knowing K. Combining them removes
+the assumption that limits Ambit/RowClone for streaming data.
+
+Working title: "PLANESUM: Placement-Free In-DRAM Secure Aggregation for Federated Learning".
+
+**Three contributions (the paper's structure):**
+1. **Arrival-aligned bit-plane mapping** (C1 + C2). A fixed mapping of a reserved region (row =
+   subarray | slot | bit) so a client's update, written by the NIC as at most R bit-plane segments,
+   lands with every lane in the subarray and row position of its accumulator. Every later Ambit and
+   RowClone operation is then the fast in-subarray kind. Clients send bit planes (no server
+   transposition). Evaluated against the alternative: normal placement + RowClone-PSM/LISA copies.
+2. **In-DRAM SecAgg pipeline** (C5 + RowClone uses). The first update is cloned into the accumulator;
+   the others are added bit-serially; self masks (and dropped clients' pair masks) are regenerated in
+   DRAM with an ARX PRG (rotation free in bit planes, XOR native, key constant per row so its state
+   rows are RowClone copies of Ambit's all-0/all-1 rows, lane-major output order) and subtracted in
+   place. The CPU only reconstructs seeds (Shamir, scalar work) and makes one final pass.
+3. **Protocol co-design for exactness** (C3 + C4). n_k-scaled integer FedAvg with one normalisation at
+   the end (survives dropouts), a bit-granular modulus R = b + log2 K_max + guard, and a checksum
+   carried as one extra masked coordinate, with RowClone checkpoints so a mismatch rolls back a few
+   adds instead of the round (exactness without ECC).
+
+**Evaluation plan.**
+- DDR5 server memory as the main target; HMC (Ambit-3D) as the secondary one, to compare directly
+  with logic-layer NDP aggregation (the CAL letter, cited in the third person).
+- Ramulator with AAP/AP and RowClone commands (tFAW, refresh, host-traffic interference); an analytic
+  model as the fallback if the Ramulator change does not finish in time.
+- Fair host: same quantisation (16-bit), ChaCha speed measured on this machine in C, not assumed.
+- Experiments: round time and energy vs host for ResNet-18/50 and MobileNetV2, K = 8-128; breakdown
+  (arrival, adds, PRG, checksum); aligned vs PSM/LISA placement; dropout rate sweep; power limit
+  sweep; bits R sweep; accuracy of integer FedAvg (small C training check).
+
+**Dropped or deferred:** signSGD majority vote; central transposer (baseline only); HMC-specific
+per-vault transposers (mention, do not build).
+
+**Risks and answers.**
+| Risk | Answer |
+|---|---|
+| "Ambit hardware does not exist" | cite measured PuD on commodity DDR4 chips; state the DRAM changes (Ambit: about 1% area) |
+| "SecAgg+ / LightSecAgg reduce the server's PRG work" | SecAgg+ cuts pair masks to O(log K) neighbours but every survivor's self mask is still expanded; compare with LightSecAgg explicitly |
+| "Each part has a parent" | the claim is the arrival path for rewritten data and the full SecAgg pipeline in DRAM; no prior FL server work in PuD found |
+| Model-only results | Ramulator commands, measured host PRG speed, sensitivity sweeps |
+| 4 weeks left | Ramulator change is the critical path; analytic fallback keeps the deadline |

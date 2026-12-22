@@ -848,3 +848,7 @@ Plan and schedule: HPDC_PLAN.md. Deadlines: abstract Jan 11, paper Jan 18, 2027.
 - **RowClone (22 Dec 2026):** NOVELTY.md section 8. Not a contribution alone (already inside Ambit's
   op count); uses: quantifies C1 (misaligned arrival would need slow PSM/LISA copies), first update
   cloned into the accumulator, 0.6 us checkpoints for checksum rollback, cheap PRG state set-up.
+- **Recommended novelty (22 Dec 2026):** NOVELTY.md section 9. Thesis: placement-free in-DRAM secure
+  aggregation. Three contributions: arrival-aligned bit-plane mapping; in-DRAM SecAgg pipeline (adds +
+  ARX mask regeneration + RowClone); protocol co-design for exactness (n_k scaling, narrow modulus,
+  checksum coordinate + RowClone checkpoints). Main target DDR5, HMC secondary.

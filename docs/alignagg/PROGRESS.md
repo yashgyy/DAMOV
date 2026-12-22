@@ -868,3 +868,6 @@ Plan and schedule: HPDC_PLAN.md. Deadlines: abstract Jan 11, paper Jan 18, 2027.
 - **NUMA fix (22 Dec 2026):** the user's server has 16 NUMA nodes (2 sockets x 8, 3 cores each), so main-thread
   first touch put every buffer on node 0 (about one memory channel: matches 16-19 GB/s). maskbench now pins
   thread i to CPU i and first-touches each thread's range in parallel (MODE_INIT). Rerun pending.
+- **NUMA rerun (22 Dec 2026):** `results/maskbench_epyc_numa.txt`, PASSED. Masks unchanged (AES 16.1 ms at 24,
+  14.5 ms at 48 threads). Add pass still 19-22 GB/s at any thread count: not first touch. Suspect the
+  container's memory is limited to one node (Mems_allowed) or memory sits on few nodes; diagnostics next.

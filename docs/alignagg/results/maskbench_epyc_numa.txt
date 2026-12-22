@@ -1,0 +1,25 @@
+# user's EPYC 7473X server, after the NUMA fix (thread pinning + parallel first touch), 22 Dec 2026
+d = 11689512, K = 32, threads = 1, clock 2.80 GHz, mask output 1.496 GB
+AES-128-CTR  raw keystream, 1 thread: 9.69 GB/s, 0.29 cycles/byte
+AES-128-CTR  unmask (expand + subtract), 1 threads: 211.1 ms, 0.21 core-s
+ChaCha20     raw keystream, 1 thread: 3.80 GB/s, 0.74 cycles/byte
+ChaCha20     unmask (expand + subtract), 1 threads: 447.8 ms, 0.45 core-s
+add pass, 32-bit, 1 threads: 99.0 ms (15.1 GB/s of updates)
+add pass, 16-bit, 1 threads: 58.4 ms (12.8 GB/s of updates)
+MASKBENCH PASSED (thread-split checksums match)
+d = 11689512, K = 32, threads = 24, clock 2.80 GHz, mask output 1.496 GB
+AES-128-CTR  raw keystream, 1 thread: 9.68 GB/s, 0.29 cycles/byte
+AES-128-CTR  unmask (expand + subtract), 24 threads: 16.1 ms, 0.39 core-s
+ChaCha20     raw keystream, 1 thread: 3.81 GB/s, 0.74 cycles/byte
+ChaCha20     unmask (expand + subtract), 24 threads: 22.6 ms, 0.54 core-s
+add pass, 32-bit, 24 threads: 77.6 ms (19.3 GB/s of updates)
+add pass, 16-bit, 24 threads: 35.7 ms (21.0 GB/s of updates)
+MASKBENCH PASSED (thread-split checksums match)
+d = 11689512, K = 32, threads = 48, clock 2.80 GHz, mask output 1.496 GB
+AES-128-CTR  raw keystream, 1 thread: 9.64 GB/s, 0.29 cycles/byte
+AES-128-CTR  unmask (expand + subtract), 48 threads: 14.5 ms, 0.70 core-s
+ChaCha20     raw keystream, 1 thread: 3.81 GB/s, 0.74 cycles/byte
+ChaCha20     unmask (expand + subtract), 48 threads: 15.9 ms, 0.76 core-s
+add pass, 32-bit, 48 threads: 80.3 ms (18.6 GB/s of updates)
+add pass, 16-bit, 48 threads: 34.4 ms (21.7 GB/s of updates)
+MASKBENCH PASSED (thread-split checksums match)

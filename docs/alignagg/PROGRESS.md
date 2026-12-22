@@ -874,3 +874,6 @@ Plan and schedule: HPDC_PLAN.md. Deadlines: abstract Jan 11, paper Jan 18, 2027.
 - **Memory check (22 Dec 2026):** container may use all 16 nodes (Mems_allowed 0-15); each node has 8 GB
   (16 x 8 GB, likely one DIMM per channel, about 410 GB/s peak). So neither limit explains 19-22 GB/s;
   next: read /proc/<pid>/numa_maps during a run to see where the pages really are.
+- **Page location (22 Dec 2026):** /proc/<pid>/numa_maps during a 48-thread run: 559,508 of 561,007 pages on
+  node 0, no bind/interleave policy, despite pinned threads and parallel first touch. That explains the
+  one-channel add bandwidth. Cause not yet known; next: free memory per node and kernel NUMA settings.

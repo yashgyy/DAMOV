@@ -877,3 +877,6 @@ Plan and schedule: HPDC_PLAN.md. Deadlines: abstract Jan 11, paper Jan 18, 2027.
 - **Page location (22 Dec 2026):** /proc/<pid>/numa_maps during a 48-thread run: 559,508 of 561,007 pages on
   node 0, no bind/interleave policy, despite pinned threads and parallel first touch. That explains the
   one-channel add bandwidth. Cause not yet known; next: free memory per node and kernel NUMA settings.
+- **NUMA diagnosis closed (22 Dec 2026):** numactl --interleave=all lifts the add pass to 55.6 GB/s (26.9 ms);
+  cause of node-0 placement not found. Host baseline = measured masks + 3.7 ms DRAM peak bound for adds
+  (favours the host). Go/no-go numbers unchanged; decision on the paper's lead is with the user.

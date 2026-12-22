@@ -425,3 +425,13 @@ thread first-touches its own range). Until then use the peak bound: 1.5 GB / 410
   24 threads = about 14 cores busy all the time, on masks alone; 7 cores at perfect single-core
   efficiency.
 - The 5x threshold passes against one socket's worth of cores, borderline against the whole server.
+
+**Addendum (NUMA diagnosis, 22 Dec 2026).** On the user's server the default run put 99.7% of the
+pages on node 0 although threads are pinned and first-touch their own ranges, and 14 of 16 nodes had
+6-7.5 GB free; the cause is not found (numa_balancing = 1 is a suspect). With `numactl
+--interleave=all` the add pass rises from 19 to 55.6 GB/s (26.9 ms for 1.5 GB, 32-bit), still far
+from the 410 GB/s peak (cross-socket traffic under interleaving is the likely limit). Decision: stop
+debugging the host add pass; it is not the critical number. For the host baseline use the measured
+masks plus the DRAM peak bound for the adds (3.7 ms), which favours the host; report the 55.6 GB/s
+measurement as what this server achieved. Decision numbers of section 12 stand: in-DRAM advantage
+about 5-11x vs 24 cores, 4-9x vs 48 cores, before the in-DRAM power limit is modelled.

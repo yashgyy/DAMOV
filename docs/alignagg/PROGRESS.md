@@ -889,3 +889,5 @@ Plan and schedule: HPDC_PLAN.md. Deadlines: abstract Jan 11, paper Jan 18, 2027.
   was wrong). New: masks can be generated in any bank, so spreading over P = 4 banks gives 3.39 ms (tFAW-bound),
   5-6x the host; ResNet-50 7.7 ms (4x). Energy 130 mJ vs roughly 4 J of host core energy (to measure).
   Aligned vs PSM copies: 3.8x time, 85x energy. NOVELTY.md section 14.
+- **Step 19 reproduced on the user's server (22 Dec 2026):** pud_model 28 checks PASSED; Step 19c tables
+  byte-identical (md5 da2398b47b974ed9d84c2d28bbbe5c6a). Step 19 done.

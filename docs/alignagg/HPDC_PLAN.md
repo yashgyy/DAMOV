@@ -58,3 +58,13 @@ ResNet-18, K = 32, if enough banks work in parallel.
 Combination of the CAL idea with Ambit, and changes to the FL equation: see `hpdc/NOVELTY.md`
 (contributions C1-C4, first estimates, checks before claiming novelty). Working name PLANESUM
 (not ALIGNAGG, for double-blind review).
+
+## Status after the go/no-go (22 Dec 2026)
+Plan = hpdc/NOVELTY.md section 9 (unchanged). Go/no-go passed on the user's EPYC server (section 12).
+Title stays PLANESUM (working); the lead (speed vs energy/freed cores) is decided after Step 19.
+Step 19 is split:
+- 19a: source the model's parameters (DDR5 row size, banks, tRCD/tRAS/tRP/tFAW/tRFC; SIMDRAM's adder
+  command count; RowClone FPM/PSM and LISA latencies; Ambit energies). Output: hpdc/PARAMS.md.
+- 19b: `workloads/pud/pud_model.c` (C): one round = arrival writes + adds + mask regeneration +
+  checksum pass, per bank, with tFAW and refresh; unit tests against hand calculations.
+- 19c: first results: ResNet-18 K = 32 vs the measured host; aligned vs RowClone/LISA placement.

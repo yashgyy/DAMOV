@@ -816,3 +816,12 @@ not guaranteed to run on core t.
   (was "streaming" twice); Section III "(v) AlignAgg-I, whose sparse runs use the per-unit buckets,
   AlignAgg (buckets)" (ties the bucket runs to the footnote's (v) count); Fig. 3 bars 8 pt and value
   labels with less padding (2.09 / 1.89 no longer touch). 4 pages.
+
+## HPDC 2027: in-DRAM secure aggregation (started 22 Dec 2026)
+Plan and schedule: HPDC_PLAN.md. Deadlines: abstract Jan 11, paper Jan 18, 2027.
+- **Step 18 (design spec):** draft in `hpdc/DESIGN.md`. Rough check: ResNet-18 needs 179 lane groups of
+  65,536; 258 AAPs per 32-bit add at about 50 ns each gives 12.9 us per add, 0.41 ms for K = 32 if
+  all groups run in parallel (768 banks in a 12-channel x 2-rank DDR5 socket), before power limits;
+  vs the 3.3 ms host streaming bound. Activation rate needed is about one ACT per 3.3 ns per rank,
+  above a tFAW limit of roughly one per 4-5 ns, so the power limit matters (to model). Waiting for
+  your answers to the open decisions (DESIGN.md section 8).

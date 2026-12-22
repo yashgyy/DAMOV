@@ -41,3 +41,15 @@ ResNet-18, K = 32, if enough banks work in parallel.
   At most 11 pages excluding references, ACM sigconf template, double-blind (cite the CAL letter in
   the third person), optional 2-page AD/AE appendix. About 4 weeks from today.
 - Accuracy: fixed-point pre-scaling and quantization error of FedAvg (needs a small training check).
+
+## Schedule (decided 22 Dec 2026: direction A, in-DRAM secure aggregation)
+| Step | What | Target date |
+|---|---|---|
+| 18 | Design spec `hpdc/DESIGN.md`: layout, protocol, model scope, open decisions | Dec 23 |
+| 19 | C model of PuD timing and energy (`workloads/pud/`), unit tests vs hand calculations | Dec 27 |
+| 20 | Arrival path: transposition, arrival writes, network overlap, dropouts; check vs a published SIMDRAM number | Dec 30 |
+| 21 | Fixed-point accuracy analysis in C | Jan 2 |
+| 22 | Baselines and sensitivity (K, d, banks, power limit, ports, concurrent tasks, dropouts) | Jan 6 |
+| 23 | Abstract and title; register on the HPDC site | Jan 11 (deadline) |
+| 24 | Paper draft, ACM sigconf, 11 pages, figures | Jan 15 |
+| 25 | Proofread, double-blind check, artifact appendix decision; submit | Jan 18 (firm) |

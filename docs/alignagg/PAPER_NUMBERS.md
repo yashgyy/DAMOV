@@ -259,8 +259,8 @@ Range 32.5-35.8% ("32-36%"); AlignAgg and AlignAgg-I differ by under 0.5%. ResNe
 127.7 mJ DRAM of 133.71; at 25 pJ/bit DDR the host uses 371.6 mJ, AlignAgg 64.0% less.
 Rated clock (r_cmv): 40.50 / 134.23 / 292.44 mJ (MobileNetV2 / ResNet-18 / ResNet-50, K = 32).
 
-## Static power break-even (CAL round 2)
-Extra static power that would erase AlignAgg's energy saving vs the 16-core host on HMC, none charged
+## Static power break-even (CAL round 2; superseded in round 3, see below)
+At DAMOV clocking (NOT used in the letter, which mixed runtimes in round 2). Extra static power that would erase AlignAgg's energy saving vs the 16-core host on HMC, none charged
 to the host: dE = E_AA x r / (1 - r), P = dE / (64 x T_AA), T_AA = cycles / 2.4 GHz.
 | model | K = 8 / 32 / 128 (mW per NDP core) |
 |---|---|
@@ -268,3 +268,56 @@ to the host: dE = E_AA x r / (1 - r), P = dE / (64 x T_AA), T_AA = cycles / 2.4 
 | ResNet-18 | 115 / 143 / 152 |
 | ResNet-50 | 112 / 120 / 133 |
 Vs the DDR estimate (371.6 mJ) at DDR5 speed: (371.6 - 134.2) / (64 x 14.6 ms) = 254 mW per core.
+
+Round 3 (used in the letter): one runtime for both limits, AlignAgg at the rated clock, K = 32
+(r_cmv cycles / 2.4 GHz: 4.62 / 14.58 / 33.09 ms), none charged to the hosts:
+| model | margin vs 16-core host (mJ) | limit (mW per NDP core) |
+|---|---|---|
+| MobileNetV2 | 21.6 | 73.0 (letter: worst model) |
+| ResNet-18 | 72.6 | 77.8 |
+| ResNet-50 | 158.9 | 75.0 |
+DDR estimate: (371.6 - 134.2) mJ / (64 x 14.58 ms) = 254 mW. Not run: K = 8 at the rated clock
+(about 58 mW if scaled by the K = 32 rated/DAMOV time ratio 1.75; not in the letter).
+
+## Final CAL letter (`paper/cal/main.tex`, 4 pages, sent for internal review 22 Dec 2026): every number and its source
+
+Names: AlignAgg = `ndp_cmv` (layout 2, aligned client-major buffers, per-unit traversal; dense only);
+AlignAgg-I = `ndp_aa` (layout 1, Eq. 2); AlignAgg (buckets) = the sparse runs of `ndp_aa`;
+client-major (CM) = `ndp_cm`. "The host" = fastest host configuration for speed, 16-core host for
+energy. Speedups are over the 1-core DDR4 host running the same update type unless a ratio is given.
+Ranges for dense 64-core results exclude the K = 128 ResNet rows (dagger, need more than one cube).
+
+| Where | Claim | Source |
+|---|---|---|
+| Abstract, IV-B, V | 32-36% less energy than the 16-core host on HMC | `results/cmv_energy.csv` vs hosthmc/hosthmc2 energy; table "Energy of AlignAgg" above (32.5-35.8%) |
+| Abstract, V | 2.0-2.4x vs the host on HMC, 1.3-1.8x vs CM (64 cores) | `results/cmv_raw.txt` vs `results/hosthmc_raw.txt`, `results/hosthmc2_raw.txt`, `results/final_results.csv`; exact 1.99-2.40 and 1.320-1.843 |
+| Table II | per-model speedups vs HMC host, DDR4 host, CM; I = ndp_cmv cycles / ndp_aa cycles; energy reductions | same files; Step 14 and 15a sections above |
+| I | ResNet-50 is 102 MB | 25.6 M params x 4 B |
+| II-A | 12.5 k scatter-gather entries for ResNet-50 | 102 MB / 8 kB |
+| II-D | bucketing on the server 3.5-5x the instructions (34-46 vs 9-10 per pair) | `workloads/fedavg/analysis/bucket_cost.c` (section "Throughput, bandwidth and sparse-path analysis") |
+| II-D | most loaded unit at most 3.2% above average | `analysis/skew.c` (max/mean 1.010-1.032) |
+| III, footnote | 816 configurations = 576 + 96 + 72 + 12 + 30 + 30 | main sweep; hosthmc + hosthmc2; inorder; arrive; rated; cmv + r_cmv |
+| III | 2.0x / 1.92x faster than rated (DDR4 / HMC) | Step 12 clock test |
+| III | NDP cores use 15-20% fewer core-seconds than the 16-core host | `results/final_results.csv` time x cores |
+| III | runs vary by at most 3.4% (one fold run 18%) | `results/repeats.csv` |
+| Fig. 2 | host DDR4 1.00/3.54/6.86/6.84; +pref 1.83/6.36/6.72/6.20; host HMC 3.90/7.75/15.95; CM 0.40/1.32/5.67/20.65; AlignAgg-I 0.41/1.73/7.54/37.89; AlignAgg 1.71/7.42/38.05 | `results/final_results.csv`, `results/hosthmc_raw.txt`, `results/cmv_raw.txt` |
+| IV-A | DDR4 host saturates at 16 cores (6.9x); HMC host 16.0x at 64 cores, 14% of internal bandwidth | Fig. 2 data; section "Throughput, bandwidth ..." |
+| IV-A | CM remote accesses 31 of 32 (96.9%) | `final_results.csv` remote_frac |
+| IV-A | AlignAgg 2.4x the host, 33% of internal bandwidth | 38.05 / 15.95; bandwidth from words moved / time vs 320 GB/s |
+| IV-A | 50 requests in the vault controllers (1.6 per vault), 2.8 cycles queueing | `results/limits_15b.txt` |
+| IV-A | 16 cores: AlignAgg 4% slower than the HMC host (7.4x vs 7.8x) | Fig. 2 data (7.42 vs 7.75) |
+| IV-A | rated clock: 2.40-2.59x over the best host on HMC | `results/rated_raw.txt` and r_cmv lines of `results/cmv_raw.txt` |
+| IV-A | in-order (AlignAgg-I only): 2.0-2.2x vs HMC host, 1.65-1.71x vs in-order CM | `results/inorder_raw.txt` |
+| IV-A | AlignAgg-I over AlignAgg 0.93-1.25x, mean 1.06x | Table II column I |
+| IV-B | host moves every word over its interface; CM 97% between units; AlignAgg 0.2% of requests remote | `final_results.csv` words_moved (397 M host, 386 of 398 M CM); `cmv_raw.txt` remote_frac 0.0023 |
+| IV-B | AlignAgg 127.7 of 133.7 mJ in DRAM/logic layer; CM 12.4 of 145.5 mJ on the network; host 127.2 DRAM + 25.4 links + 53.7 caches = 206.3 mJ | `cmv_energy.csv`, `final_energy.csv`; host split: 12.72 Gbit x 10 pJ/bit and x 2 pJ/bit |
+| IV-B | 25 pJ/bit DDRx -> host 371.6 mJ, AlignAgg 64% less | Larimi et al. [23]; 12.72 Gbit x 25 pJ + 53.7 mJ caches |
+| IV-C, Fig. 3 | top-k ResNet-18: 3.1-3.2x vs host, 1.26-1.34x vs CM (17.3 / 17.5 vs 5.6 / 5.5 and 13.7 / 13.1) | `final_results.csv` |
+| IV-C | MobileNetV2 top-k 1%: host 2.4x faster | `final_results.csv` |
+| IV-C, Fig. 3 | fold: AlignAgg-I 1.9x the host (28.2 / 14.9); CM 1.06-1.15x faster than AlignAgg-I at 64 cores (exact 1.069-1.146: the letter should say 1.07-1.15, not yet changed); AlignAgg-I 6.4-7.3% less energy than CM fold | `final_results.csv`, `final_energy.csv` (64 cores, 9 cases) |
+| Fig. 3 | normalized to the best host: CM 1.29 / 2.45 / 2.38 / 2.09; AlignAgg 2.38 / 3.09 / 3.18 / 1.89 (dense, top-k 1%, top-k 10%, fold) | 20.6, 38.1 / 16.0; 13.7, 17.3 / 5.6; 13.1, 17.5 / 5.5; 31.1, 28.2 / 14.9 |
+| Table III, IV-D | v1 vs rules cycles; fold row conflicts -63%, time -12%, 0.96x of CM; sparse -26-28% cycles, 0.65 -> 0.89x (4 cores), 0.95 -> 1.28x (64 cores) | Step 9 A/B runs (v1ab, v2ab, v1sp, v2sp, v2sp2); `results/repeats.csv` for the medians |
+| IV-E | DDR5-4800 x 12 = 461 GB/s; 1.5 GB in 3.3 ms; AlignAgg 14.6 ms at the rated clock | 1.5 GB / 461 GB/s; r_cmv ResNet-18 34.999 M cycles / 2.4 GHz |
+| IV-E | 400 Gb/s port = 50 GB/s read, 11% of the socket | 50 / 461 |
+| IV-E | static power limits 73 mW and 254 mW | round-3 table above |
+| IV-E | K = 128 ResNet: 6.0 and 13.2 GB | (K + 1) x padded d x 4 B |

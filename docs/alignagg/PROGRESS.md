@@ -6,6 +6,23 @@ this branch under `workloads/fedavg/`, identical to the guide.
 
 **Status key:** Not started · Waiting for you · Done
 
+## Current status (22 Dec 2026)
+
+- **CAL letter** (`paper/cal/main.tex`, `paper/cal/main.pdf`, 4 pages, 23 references): sent for
+  internal review. Title "ALIGNAGG: Unit-Local Near-Data Aggregation for Federated Averaging".
+  Every number and its source: PAPER_NUMBERS.md, section "Final CAL letter".
+- **Main design in the letter:** AlignAgg = aligned client-major buffers + per-unit traversal (runs
+  `ndp_cmv`, layout 2). AlignAgg-I = Eq. 2 placement (runs `ndp_aa`, layout 1), used for
+  fold-on-arrival, the in-order runs and Table III. Sparse = AlignAgg (buckets), the `ndp_aa` sparse runs.
+- **Code:** unchanged since Step 15 (`workloads/fedavg/fedavg.c`, `Makefile`, `test_cmv.c`,
+  `simulator/scripts/alignagg_configs.sh`). Step 16 code was written and reverted, never run.
+- **Not done, by decision:** Step 16 (bank-stagger test of AlignAgg-I's gain), in-order runs for
+  AlignAgg, a co-running experiment for the freed host bandwidth.
+- **Before external submission (yours):** CAL review mode (single/double blind) and page rules,
+  the "Manuscript received XX" line, an artifact link, and a last Scholar/DBLP check of the
+  "not aware of" claim (LITERATURE_INDRAM.md).
+- **Next venue:** HPDC 2027 extension on in-DRAM secure aggregation (HPDC_PLAN.md), not started.
+
 ## Steps
 
 | # | Step | Status | Tests | Done on |
@@ -22,8 +39,11 @@ this branch under `workloads/fedavg/`, identical to the guide.
 | 10 | Final results and energy (DAMOV energy model) | Done | 14 energy checks; 576/576 runs, 0 missing | 2026-12-14 |
 | 11 | Extra experiments for the ESL letter (repeats, host on HMC, in-order NDP, arrival writes) | Done | repeats 24, hosthmc 72, hosthmc2 24, in-order 72, arrival 12 runs | 2026-12-16 |
 | 12 | Rated memory clock switch (`sys.mem.ratedMemClock`) and rated-clock runs | Done | clock test (off 35.1 GB/s, on 17.5 GB/s); 30 runs, all log "rated memory clock: on" | 2026-12-16 |
-| 13 | ESL letter (4 pages, 786 configurations) | Done; ready to submit after venue checks | all claims checked against `results/`; 4 pages, no overfull lines, all 23 references cited | 2026-12-21 |
+| 13 | ESL letter (4 pages, 786 configurations) | Done; not submitted (superseded by the CAL letter) | all claims checked against `results/`; 4 pages, no overfull lines, all 23 references cited | 2026-12-21 |
 | 14 | Aligned client-major baseline `ndp_cmv` (CAL review issue 1) | Done (30 runs) | 27 checks + end-to-end; planted bug caught; 30/30 runs | 2026-12-22 |
+| 15 | CAL open items: AlignAgg energy, DDR5 bound, what limits NDP | Done (no new runs) | energy for 30 runs; Ramulator stats of 7 runs | 2026-12-22 |
+| 16 | Bank-stagger test of AlignAgg-I's gain (`ndp_cmo`) | Dropped (code reverted) | `make testodd` passed before revert | — |
+| 17 | CAL letter (4 pages, 816 configurations) | Sent for internal review | all numbers checked against `results/`; 4 pages, no overfull lines, 23 references in first-citation order | 2026-12-22 |
 
 The plan was renumbered on 2026-12-12: Step 2 ("verify mapping and pinning") was split into
 Step 2 (fix thread-to-core assignment in the workload) and Step 3 (Ramulator counters and

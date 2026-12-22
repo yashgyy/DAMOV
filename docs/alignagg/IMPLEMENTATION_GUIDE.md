@@ -6795,3 +6795,34 @@ sed -i 's/^\([[:space:]]*\)ramulatorConfig = \(.*\)$/&\n\1ratedMemClock = true;/
 
 If confirmed, AlignAgg with the odd stride becomes the main design (Table II, Fig. 2, energy are
 re-read from `cmo`), and AlignAgg-I remains only as the placement fold-on-arrival needs.
+
+## Final state: CAL letter sent for internal review (22 Dec 2026)
+
+**Code in use.** Unchanged since Step 15. The binaries behind the letter:
+`workloads/fedavg/fedavg` (main sweep, hosts, client-major), the `FEDAVG_V2` build used for the
+`aav2` sweep (AlignAgg-I, incl. the sparse bucket runs), `fedavg_arrive` (arrival writes),
+`fedavg_cmv` (AlignAgg, layout 2). Step 16 (`LAYOUT_CMV_ODD`, `fedavg_odd`, design `ndp_cmo`) was
+reverted and never run; the bank-aliasing hypothesis is kept in the Step 16 section for later work.
+
+**Designs to paper names.**
+
+| Paper | Design tag | Layout | Runs |
+|---|---|---|---|
+| Host DDR4 / +pref. | `host`, `host_pref` | 0 | main sweep, 576 with ndp_cm and ndp_aa |
+| Host HMC | `host` with `--host-mem hmc` | 0 | hosthmc 72, hosthmc2 24 |
+| NDP client-major (CM) | `ndp_cm` | 0 | main sweep |
+| AlignAgg | `ndp_cmv` | 2 | cmv 27, r_cmv 3 |
+| AlignAgg-I (dense, fold) and AlignAgg (buckets) (sparse) | `ndp_aa` | 1 | aav2 sweep |
+| in-order | `ndp_cm_io`, `ndp_aa_io` | 0 / 1 | 72 |
+
+**Results files used by the letter** (`docs/alignagg/results/`): `final_results.csv`,
+`final_energy.csv`, `hosthmc_raw.txt`, `hosthmc2_raw.txt`, `inorder_raw.txt`, `arrive_raw.txt`,
+`rated_raw.txt`, `repeats.csv`, `cmv_raw.txt`, `cmv_rowstats.txt`, `cmv_energy.csv`,
+`limits_15b.txt`. Each number's source: PAPER_NUMBERS.md, "Final CAL letter".
+
+**Building the letter.** Copy `docs/alignagg/paper/cal/main.tex` (and the IEEE class files) to a
+scratch folder and run `pdflatex main.tex` twice; check 4 pages and no `Overfull` lines in the log.
+References are a manual `thebibliography`: keep `\bibitem`s in first-citation order (IEEE).
+
+**Open, not run (by decision):** in-order AlignAgg runs; co-running experiment for the freed host
+bandwidth; rated-clock runs for K = 8 / 128.

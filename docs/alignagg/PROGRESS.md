@@ -880,3 +880,7 @@ Plan and schedule: HPDC_PLAN.md. Deadlines: abstract Jan 11, paper Jan 18, 2027.
 - **NUMA diagnosis closed (22 Dec 2026):** numactl --interleave=all lifts the add pass to 55.6 GB/s (26.9 ms);
   cause of node-0 placement not found. Host baseline = measured masks + 3.7 ms DRAM peak bound for adds
   (favours the host). Go/no-go numbers unchanged; decision on the paper's lead is with the user.
+- **Step 19a (22 Dec 2026):** parameters with sources in `hpdc/PARAMS.md`. DDR5-4800: tRCD = tRP = 16 ns,
+  tRAS 32, tFAW 13.31 ns (1 KB page); AAP 52 ns, 32-bit add 12.9 us; RowClone FPM 90 ns, PSM 551 ns per 4 KB.
+  Finding: tFAW lets only about 9 of 32 banks per rank add at once (about 430 of 1,536 per socket),
+  so the power limit binds for ResNet-50 and mask regeneration. Open: tRFC, page size, SIMDRAM 8n+1/8n+2, LISA ns.

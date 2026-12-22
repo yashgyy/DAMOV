@@ -240,3 +240,38 @@ memory, PRG), which any server benefits from; the parts specific to in-DRAM aggr
 ordering, the bit-granular modulus and the in-DRAM checksum. They cost accuracy only through
 quantisation, which SecAgg already requires; that must be measured (Step 21), and one change (alpha_k
 pre-scaling) must be replaced by end-of-round normalisation to survive dropouts.
+
+## 8. RowClone (Seshadri et al., MICRO 2013): where it fits (22 Dec 2026)
+
+RowClone copies or initialises whole DRAM rows inside DRAM. FPM (fast parallel mode): source and
+destination in the same subarray, two back-to-back ACTIVATEs, about 80 ns per row (number quoted in
+Ambit Sec. 3.4). PSM (pipelined serial mode): between banks over the chip's internal bus, much slower
+than FPM **[verify RowClone's PSM latency]**. Between subarrays of one bank: LISA (HPCA 2016).
+
+**Not a new contribution on its own:** Ambit already uses RowClone-FPM for every operand copy into its
+designated rows, so it is inside our 8R + 2 operation count. It does help in five places:
+
+1. **Argument for C1.** FPM works only inside a subarray. Without the arrival-aligned mapping, every
+   arriving update (1.5 GB per round for ResNet-18, K = 32) would first need PSM or LISA copies into
+   the right subarray. C1 is what keeps every copy on the fast path; this quantifies C1's value
+   (Step 19: the same round with updates in random subarrays plus PSM/LISA copies).
+2. **Free accumulator start.** Instead of zeroing the accumulator and adding K updates, clone the
+   first arriving update into it (R row copies per lane group) and add K - 1. Saves one of K adds
+   (3% at K = 32); zeroing would cost about 5,728 row copies x 80 ns / 768 banks = 0.6 us anyway.
+3. **Cheap checkpoints for C4.** Before each batch of adds, clone the accumulator into a spare slot
+   (R copies per lane group, about 0.6 us per checkpoint). On a checksum mismatch the server rolls back
+   to the last checkpoint and redoes only the adds since then, without asking clients to resend.
+   Needs the incoming slots kept until the checkpoint after them: S grows by the batch size.
+4. **PRG state set-up for C5.** A ChaCha/Speck state is constants, key and counter. Constant and key
+   bits are the same in every lane, so each state row is a clone of the all-0 or all-1 control row
+   (Ambit's C0/C1). The counter differs per lane: keep "lane index" rows stored once and clone them.
+   So state initialisation costs one FPM per state row instead of a write over the channel.
+5. **Dropout correction and recovery slots** reuse the same ring slots; RowClone moves nothing between
+   banks in the normal path.
+
+**Where RowClone does not help:** returning the new global model to clients (it is in bit planes;
+clients can read bit planes, symmetric with C2), and the transposition itself (a permutation of bits
+across rows, which RowClone cannot do).
+
+**For the paper:** a short paragraph and one experiment (point 1: aligned arrival vs RowClone-PSM/LISA
+placement), plus the checkpoint mechanism as part of C4.

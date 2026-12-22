@@ -845,3 +845,6 @@ Plan and schedule: HPDC_PLAN.md. Deadlines: abstract Jan 11, paper Jan 18, 2027.
   everything (2.4x fewer bytes; network 30 -> 12 ms) but mostly not DRAM-specific: a fair 16-bit host
   gets 2x, leaving 1.23x for PuD. alpha_k pre-scaling breaks with dropouts: replaced by n_k scaling
   plus a summed-n coordinate, normalised at the end.
+- **RowClone (22 Dec 2026):** NOVELTY.md section 8. Not a contribution alone (already inside Ambit's
+  op count); uses: quantifies C1 (misaligned arrival would need slow PSM/LISA copies), first update
+  cloned into the accumulator, 0.6 us checkpoints for checksum rollback, cheap PRG state set-up.

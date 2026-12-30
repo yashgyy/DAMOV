@@ -893,3 +893,7 @@ Plan and schedule: HPDC_PLAN.md. Deadlines: abstract Jan 11, paper Jan 18, 2027.
   byte-identical (md5 da2398b47b974ed9d84c2d28bbbe5c6a). Step 19 done.
 - **CAL letter edit (30 Dec 2026):** Contributions paragraph rewritten, shorter: (i) placement for free,
   (ii) rules for the remaining cases, (iii) evaluation with the headline numbers. 4 pages, no overfull lines.
+- **CAL letter, user's edits synced (30 Dec 2026):** abstract split into shorter sentences ("is free"; "streaming" variant;
+  dropped "Results for sparse and streaming updates are mixed"); Section I reworded ("memory-bound"; LIFL/GradsSharding;
+  new "The obstacle is placement" paragraph ending "We observe ... ALIGNAGG builds on this"); contribution (iii) no longer
+  says "we report where it loses". Still 4 pages, no overfull lines.

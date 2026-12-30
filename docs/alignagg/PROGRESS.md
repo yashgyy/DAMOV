@@ -891,3 +891,5 @@ Plan and schedule: HPDC_PLAN.md. Deadlines: abstract Jan 11, paper Jan 18, 2027.
   Aligned vs PSM copies: 3.8x time, 85x energy. NOVELTY.md section 14.
 - **Step 19 reproduced on the user's server (22 Dec 2026):** pud_model 28 checks PASSED; Step 19c tables
   byte-identical (md5 da2398b47b974ed9d84c2d28bbbe5c6a). Step 19 done.
+- **CAL letter edit (30 Dec 2026):** Contributions paragraph rewritten, shorter: (i) placement for free,
+  (ii) rules for the remaining cases, (iii) evaluation with the headline numbers. 4 pages, no overfull lines.

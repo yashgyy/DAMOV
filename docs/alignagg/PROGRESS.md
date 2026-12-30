@@ -897,3 +897,7 @@ Plan and schedule: HPDC_PLAN.md. Deadlines: abstract Jan 11, paper Jan 18, 2027.
   dropped "Results for sparse and streaming updates are mixed"); Section I reworded ("memory-bound"; LIFL/GradsSharding;
   new "The obstacle is placement" paragraph ending "We observe ... ALIGNAGG builds on this"); contribution (iii) no longer
   says "we report where it loses". Still 4 pages, no overfull lines.
+- **CAL letter v14 synced (30 Dec 2026):** repo main.tex = the author's v14 source plus fixes: [?] cite (prim -> hbmpim),
+  full stop after contribution (iii), Section~\mbox{II-C}, Table II header (ALIGNAGG-I outside the speedup span, two-line
+  host headers, fixes the 26.7 pt overfull box) and dagger note (now explains the cube folding, as the Limitations sentence
+  was commented out). PrIM reference dropped; 22 refs; 4 pages; no overfull boxes.
